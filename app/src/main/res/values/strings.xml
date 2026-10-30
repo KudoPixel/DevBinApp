@@ -7,7 +7,7 @@
     <string name="action_complete">Suggest</string>
     <string name="action_undo">Undo</string>
     <string name="action_redo">Redo</string>
-    <string name="action_new_file">New Java File</string>
+    <string name="action_new_file">New File</string>
     <string name="action_new_folder">New Folder</string>
     <string name="file_manager_title">Project Explorer</string>
     <string name="file_manager_subtitle">Tap any file to open in editor tab</string>
@@ -19,8 +19,8 @@
     <string name="outline_title">Java Code Inspector</string>
     <string name="jni_pipeline_title">Gradle Build Pipeline</string>
     <string name="status_ready">Java AST Ready</string>
-    <string name="dialog_create_file_title">Create Java Source File</string>
-    <string name="dialog_file_name_label">Class or file name (e.g. Helper.java)</string>
+    <string name="dialog_create_file_title">Create File</string>
+    <string name="dialog_file_name_label">File name</string>
     <string name="dialog_confirm">Create</string>
     <string name="dialog_cancel">Cancel</string>
     <string name="formatted_toast">Java source formatted</string>

@@ -1,5 +1,9 @@
 package com.example.ui.modules.dependencies
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,12 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -33,12 +38,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,12 +56,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.example.R
 import com.example.core.dependencies.DependencyArtifactItem
 import com.example.core.dependencies.MavenRepositorySource
 import com.example.ui.theme.DarkGrayBackground
 import com.example.ui.theme.DarkGrayBorder
 import com.example.ui.theme.DarkGraySurface
+import com.example.ui.theme.DarkGraySurfaceElevated
 import com.example.ui.theme.FlatBlue
 import com.example.ui.theme.FlatBlueSurface
 import com.example.ui.theme.FlatGreen
@@ -62,6 +75,10 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TextHighContrast
 import com.example.ui.theme.TextLowContrast
 import com.example.ui.theme.TextMediumContrast
+
+private val MacBookCloseRed = Color(0xFFFF5F56)
+private val MacBookCloseBorder = Color(0xFFE0443E)
+private val MacBookCloseGlyph = Color(0xFF3B0503)
 
 /**
  * Isolated Dependency Manager Page module.
@@ -84,6 +101,9 @@ fun DependencyManagerPage(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isMoreMenuExpanded by remember { mutableStateOf(false) }
+    var isSearchBarVisible by remember { mutableStateOf(searchQuery.isNotEmpty()) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -143,46 +163,106 @@ fun DependencyManagerPage(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (hasActiveProject) {
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(FlatPurpleSurface)
-                            .border(1.dp, FlatPurple.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenBuildGradleFile)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                            .testTag("open_build_gradle_button"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Description,
-                            contentDescription = "Open app/build.gradle",
-                            tint = FlatPurple,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "build.gradle",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = TextHighContrast,
-                                fontWeight = FontWeight.SemiBold
+                    // Backgroundless More Options (vertical 3-dots) button with floating menu right over the button
+                    Box {
+                        IconButton(
+                            onClick = { isMoreMenuExpanded = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("dependencies_more_options_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "More Options",
+                                tint = TextHighContrast,
+                                modifier = Modifier.size(19.dp)
                             )
-                        )
+                        }
+
+                        if (isMoreMenuExpanded) {
+                            Popup(
+                                alignment = Alignment.TopEnd,
+                                onDismissRequest = { isMoreMenuExpanded = false },
+                                properties = PopupProperties(focusable = true)
+                            ) {
+                                Surface(
+                                    color = DarkGraySurfaceElevated,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, DarkGrayBorder),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .width(168.dp)
+                                        .testTag("dependencies_more_options_menu")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    isMoreMenuExpanded = false
+                                                    val nextVisible = !isSearchBarVisible
+                                                    isSearchBarVisible = nextVisible
+                                                    if (!nextVisible && searchQuery.isNotEmpty()) {
+                                                        onSearchQueryChange("")
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                                .testTag("dependencies_more_search_button"),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = null,
+                                                tint = FlatBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = if (isSearchBarVisible) "Hide Search" else "Search",
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    color = TextHighContrast,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_dependencies_sheet_button")
+                // Compact circular MacBook red close button
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                        .testTag("close_dependencies_sheet_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close",
-                        tint = TextMediumContrast
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(MacBookCloseRed)
+                            .border(1.dp, MacBookCloseBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MacBookCloseGlyph,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -196,7 +276,7 @@ fun DependencyManagerPage(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No active project.\nSwitch to the Files tab and tap New Project to create an Android Java project first.",
+                    text = "No active project.\nSwitch to the Files tab and tap More (⋮) → New Project to create an Android Java project first.",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         color = TextMediumContrast,
                         textAlign = TextAlign.Center
@@ -263,46 +343,70 @@ fun DependencyManagerPage(
 
         HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
 
-        // 3. Search Input Field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = {
-                Text(
-                    text = if (isQueryingRemote) {
-                        "Querying ${selectedRepository.displayName} index…"
-                    } else {
-                        stringResource(R.string.search_dependencies_hint)
+        // 3. Toggleable Search Input Field (shown when selected from More Options menu)
+        AnimatedVisibility(
+            visible = isSearchBarVisible || searchQuery.isNotEmpty(),
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            Column {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = {
+                        Text(
+                            text = if (isQueryingRemote) {
+                                "Querying ${selectedRepository.displayName} index…"
+                            } else {
+                                stringResource(R.string.search_dependencies_hint)
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(color = TextLowContrast)
+                        )
                     },
-                    style = MaterialTheme.typography.bodyMedium.copy(color = TextLowContrast)
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = FlatBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                onSearchQueryChange("")
+                                isSearchBarVisible = false
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close Search",
+                                tint = TextMediumContrast,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FlatBlue,
+                        unfocusedBorderColor = DarkGrayBorder,
+                        focusedContainerColor = DarkGrayBackground,
+                        unfocusedContainerColor = DarkGrayBackground,
+                        focusedTextColor = TextHighContrast,
+                        unfocusedTextColor = TextHighContrast,
+                        cursorColor = FlatPurple
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("dependency_search_input")
                 )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = FlatBlue,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = FlatBlue,
-                unfocusedBorderColor = DarkGrayBorder,
-                focusedContainerColor = DarkGrayBackground,
-                unfocusedContainerColor = DarkGrayBackground,
-                focusedTextColor = TextHighContrast,
-                unfocusedTextColor = TextHighContrast,
-                cursorColor = FlatPurple
-            ),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .testTag("dependency_search_input")
-        )
 
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+                HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+            }
+        }
 
         // 4. Library Checkbox List
         LazyColumn(

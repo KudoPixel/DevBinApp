@@ -1,9 +1,13 @@
 package com.example.ui.modules.filemanager
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,8 +46,11 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.InstallMobile
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SubdirectoryArrowLeft
@@ -71,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -81,6 +90,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.example.R
 import com.example.core.buildchain.TerminalLogEntry
 import com.example.core.dependencies.DependencyArtifactItem
@@ -154,6 +166,7 @@ fun BottomFileManagerSheet(
     onToggleDependency: (DependencyArtifactItem, Boolean) -> Unit,
     onOpenBuildGradleFile: () -> Unit,
     onCreateProject: (String, String) -> Unit,
+    onCloseProject: () -> Unit = {},
     onCreateJavaFile: (String) -> Unit,
     onDeleteFile: (String) -> Unit,
     onRunCommand: (String) -> Unit,
@@ -415,7 +428,7 @@ fun BottomFileManagerSheet(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Terminal",
+                                    text = "Logs",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = if (pagerState.currentPage == 1) TextHighContrast else TextMediumContrast,
                                         fontWeight = if (pagerState.currentPage == 1) FontWeight.Bold else FontWeight.Normal
@@ -479,6 +492,7 @@ fun BottomFileManagerSheet(
                                 onSelectFile = onSelectFile,
                                 onInstallApk = onInstallApk,
                                 onOpenCreateProjectModal = { showCreateProjectDialog = true },
+                                onCloseProject = onCloseProject,
                                 onOpenCreateFileModal = { showCreateFileDialog = true },
                                 onDeleteFile = onDeleteFile,
                                 onDismiss = onDismiss
@@ -630,37 +644,73 @@ fun BottomFileManagerSheet(
     }
 
     if (showCreateFileDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateFileDialog = false },
-            containerColor = DarkGraySurfaceElevated,
-            titleContentColor = TextHighContrast,
-            textContentColor = TextMediumContrast,
-            title = {
-                Text(
-                    text = stringResource(R.string.dialog_create_file_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (currentDirectoryPath.isNotEmpty()) {
-                            "Folder: $currentDirectoryPath"
-                        } else {
-                            "Package: ${packageName.ifEmpty { "com.devbin.app" }}"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(color = FlatGreen)
-                    )
+        Dialog(
+            onDismissRequest = { showCreateFileDialog = false }
+        ) {
+            Surface(
+                color = DarkGraySurfaceElevated,
+                contentColor = TextHighContrast,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, DarkGrayBorder),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("create_file_dialog_surface")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dialog_create_file_title),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = TextHighContrast,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Text(
+                            text = if (currentDirectoryPath.isNotEmpty()) {
+                                currentDirectoryPath
+                            } else {
+                                "/"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = FlatGreen,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     OutlinedTextField(
                         value = newFileName,
                         onValueChange = { newFileName = it },
-                        label = {
-                            Text(stringResource(R.string.dialog_file_name_label))
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.dialog_file_name_label),
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextLowContrast)
+                            )
                         },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = TextHighContrast,
+                            fontFamily = JetBrainsMonoFamily
+                        ),
                         singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = FlatPurple,
                             unfocusedBorderColor = DarkGrayBorder,
+                            focusedContainerColor = DarkGrayBackground,
+                            unfocusedContainerColor = DarkGrayBackground,
                             focusedTextColor = TextHighContrast,
                             unfocusedTextColor = TextHighContrast
                         ),
@@ -668,33 +718,53 @@ fun BottomFileManagerSheet(
                             .fillMaxWidth()
                             .testTag("new_file_name_input")
                     )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val cleaned = newFileName.trim()
-                        if (cleaned.isNotEmpty()) {
-                            onCreateJavaFile(cleaned)
-                            newFileName = ""
-                            showCreateFileDialog = false
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { showCreateFileDialog = false },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("cancel_create_file_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dialog_cancel),
+                                style = MaterialTheme.typography.labelMedium.copy(color = TextMediumContrast)
+                            )
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = FlatPurple),
-                    modifier = Modifier.testTag("confirm_create_file_button")
-                ) {
-                    Text(stringResource(R.string.dialog_confirm), color = TextHighContrast)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showCreateFileDialog = false },
-                    modifier = Modifier.testTag("cancel_create_file_button")
-                ) {
-                    Text(stringResource(R.string.dialog_cancel), color = TextMediumContrast)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = {
+                                val cleaned = newFileName.trim()
+                                if (cleaned.isNotEmpty()) {
+                                    onCreateJavaFile(cleaned)
+                                    newFileName = ""
+                                    showCreateFileDialog = false
+                                }
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FlatPurple),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("confirm_create_file_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dialog_confirm),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = TextHighContrast,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 
@@ -891,6 +961,11 @@ private fun ApkInstallDialog(
     )
 }
 
+private val FILE_MANAGER_ITEM_ROW_HEIGHT = 42.dp
+private val MacBookCloseRed = Color(0xFFFF5F56)
+private val MacBookCloseBorder = Color(0xFFE0443E)
+private val MacBookCloseGlyph = Color(0xFF3B0503)
+
 @Composable
 private fun FolderNavigatorPage(
     hasActiveProject: Boolean,
@@ -906,10 +981,14 @@ private fun FolderNavigatorPage(
     onSelectFile: (String) -> Unit,
     onInstallApk: (String) -> Unit,
     onOpenCreateProjectModal: () -> Unit,
+    onCloseProject: () -> Unit,
     onOpenCreateFileModal: () -> Unit,
     onDeleteFile: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var isSearchBarVisible by remember { mutableStateOf(searchQuery.isNotEmpty()) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -961,73 +1040,178 @@ private fun FolderNavigatorPage(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
+                // 1. Leftmost: Backgroundless Create File Icon Button
+                IconButton(
+                    onClick = onOpenCreateFileModal,
+                    enabled = hasActiveProject,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(FlatGreenSurface)
-                        .border(1.dp, FlatGreen.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenCreateProjectModal)
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                        .testTag("create_project_button"),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(34.dp)
+                        .testTag("create_java_file_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CreateNewFolder,
-                        contentDescription = "New Project",
-                        tint = FlatGreen,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "New Project",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = TextHighContrast,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        imageVector = Icons.Outlined.NoteAdd,
+                        contentDescription = stringResource(R.string.action_new_file),
+                        tint = if (hasActiveProject) TextHighContrast else TextLowContrast,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                if (hasActiveProject) {
-                    Row(
+                // 2. Middle (to the left of Close): Backgroundless Vertical 3-Dots (More) Button
+                //    with floating menu opening directly on top of the button itself
+                Box {
+                    IconButton(
+                        onClick = { showMoreMenu = !showMoreMenu },
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(FlatPurpleSurface)
-                            .border(1.dp, FlatPurple.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenCreateFileModal)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                            .testTag("create_java_file_button"),
-                        verticalAlignment = Alignment.CenterVertically
+                            .size(34.dp)
+                            .testTag("more_options_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = "New File",
-                            tint = FlatPurple,
-                            modifier = Modifier.size(15.dp)
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "More options",
+                            tint = TextHighContrast,
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "New File",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = TextHighContrast,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
+                    }
+
+                    if (showMoreMenu) {
+                        Popup(
+                            alignment = Alignment.TopEnd,
+                            onDismissRequest = { showMoreMenu = false },
+                            properties = PopupProperties(focusable = true)
+                        ) {
+                            Surface(
+                                color = DarkGraySurfaceElevated,
+                                contentColor = TextHighContrast,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 10.dp,
+                                modifier = Modifier
+                                    .width(172.dp)
+                                    .border(1.dp, DarkGrayBorder, RoundedCornerShape(8.dp))
+                                    .testTag("file_manager_more_menu")
+                            ) {
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showMoreMenu = false
+                                                onOpenCreateProjectModal()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            .testTag("create_project_button"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CreateNewFolder,
+                                            contentDescription = null,
+                                            tint = FlatGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "New Project",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = TextHighContrast,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = hasActiveProject) {
+                                                showMoreMenu = false
+                                                isSearchBarVisible = false
+                                                onSearchQueryChange("")
+                                                onCloseProject()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            .testTag("close_project_button"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FolderOff,
+                                            contentDescription = null,
+                                            tint = if (hasActiveProject) MacBookCloseRed else TextLowContrast,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "Close Project",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = if (hasActiveProject) TextHighContrast else TextLowContrast,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        )
+                                    }
+
+                                    if (hasActiveProject) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder)
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    showMoreMenu = false
+                                                    val next = !isSearchBarVisible
+                                                    isSearchBarVisible = next
+                                                    if (!next && searchQuery.isNotEmpty()) {
+                                                        onSearchQueryChange("")
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                                .testTag("more_menu_search_button"),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = null,
+                                                tint = FlatBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = if (isSearchBarVisible) "Hide Search" else "Search",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = TextHighContrast,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_file_manager_button")
+                // 3. Rightmost: MacBook Red Circular Close (×) Button, compact yet tappable
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                        .testTag("close_file_manager_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close",
-                        tint = TextMediumContrast
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(MacBookCloseRed)
+                            .border(1.dp, MacBookCloseBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MacBookCloseGlyph,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1074,41 +1258,65 @@ private fun FolderNavigatorPage(
 
             HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_files_hint),
-                        style = MaterialTheme.typography.bodyMedium.copy(color = TextLowContrast)
+            AnimatedVisibility(
+                visible = isSearchBarVisible || searchQuery.isNotEmpty(),
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.search_files_hint),
+                                style = MaterialTheme.typography.bodyMedium.copy(color = TextLowContrast)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = FlatBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    onSearchQueryChange("")
+                                    isSearchBarVisible = false
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Close search",
+                                    tint = TextMediumContrast,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FlatBlue,
+                            unfocusedBorderColor = DarkGrayBorder,
+                            focusedContainerColor = DarkGrayBackground,
+                            unfocusedContainerColor = DarkGrayBackground,
+                            focusedTextColor = TextHighContrast,
+                            unfocusedTextColor = TextHighContrast,
+                            cursorColor = FlatPurple
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("file_search_input")
                     )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = FlatBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FlatBlue,
-                    unfocusedBorderColor = DarkGrayBorder,
-                    focusedContainerColor = DarkGrayBackground,
-                    unfocusedContainerColor = DarkGrayBackground,
-                    focusedTextColor = TextHighContrast,
-                    unfocusedTextColor = TextHighContrast,
-                    cursorColor = FlatPurple
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .testTag("file_search_input")
-            )
 
-            HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+                    HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -1121,9 +1329,10 @@ private fun FolderNavigatorPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(FILE_MANAGER_ITEM_ROW_HEIGHT)
                                 .background(DarkGraySurface)
                                 .clickable(onClick = onNavigateUpDirectory)
-                                .padding(horizontal = 16.dp, vertical = 11.dp)
+                                .padding(horizontal = 16.dp)
                                 .testTag("navigate_up_directory_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1131,7 +1340,7 @@ private fun FolderNavigatorPage(
                                 imageVector = Icons.Outlined.SubdirectoryArrowLeft,
                                 contentDescription = "Parent folder",
                                 tint = FlatBlue,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
@@ -1139,7 +1348,9 @@ private fun FolderNavigatorPage(
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     color = FlatBlue,
                                     fontWeight = FontWeight.SemiBold
-                                )
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.6f))
@@ -1243,9 +1454,10 @@ private fun FolderItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(FILE_MANAGER_ITEM_ROW_HEIGHT)
             .background(rowBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(horizontal = 16.dp)
             .testTag("vfs_node_${node.name}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -1279,13 +1491,16 @@ private fun FolderItemRow(
                     imageVector = Icons.Outlined.Description,
                     contentDescription = null,
                     tint = fileAccent,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
                     text = node.name,
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -1304,6 +1519,7 @@ private fun FolderItemRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (showRelativePath && !node.isDirectory) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = node.path,
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -1329,7 +1545,7 @@ private fun FolderItemRow(
                             .background(FlatGreenSurface)
                             .border(1.dp, FlatGreen.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
                             .clickable(onClick = onInstallApk)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                             .testTag("install_apk_button_${node.name}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1337,7 +1553,7 @@ private fun FolderItemRow(
                             imageVector = Icons.Outlined.InstallMobile,
                             contentDescription = "Install ${node.name}",
                             tint = FlatGreen,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -1357,11 +1573,13 @@ private fun FolderItemRow(
                         fontSize = 10.sp
                     )
                 )
-                IconButton(
-                    onClick = onDelete,
+                Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .testTag("delete_file_${node.name}")
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDelete)
+                        .testTag("delete_file_${node.name}"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,

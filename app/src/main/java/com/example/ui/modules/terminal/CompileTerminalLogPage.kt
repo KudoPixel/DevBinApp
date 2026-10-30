@@ -3,7 +3,6 @@ package com.example.ui.modules.terminal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,23 +17,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Science
-import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -59,20 +53,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.core.buildchain.TerminalLogEntry
-import com.example.core.zsh.ZshManager
 import com.example.ui.theme.DarkGrayBorder
 import com.example.ui.theme.DarkGrayDeepCanvas
 import com.example.ui.theme.DarkGraySurface
 import com.example.ui.theme.FlatAmberWarning
-import com.example.ui.theme.FlatBlue
 import com.example.ui.theme.FlatGreen
-import com.example.ui.theme.FlatGreenSurface
 import com.example.ui.theme.FlatPurple
 import com.example.ui.theme.FlatRedError
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -81,9 +71,12 @@ import com.example.ui.theme.TextMediumContrast
 import com.termux.terminal.TerminalSession
 import kotlinx.coroutines.launch
 
+private val MacBookCloseRed = Color(0xFFFF5F56)
+private val MacBookCloseBorder = Color(0xFFE0443E)
+private val MacBookCloseGlyph = Color(0xFF3B0503)
+
 /**
- * Isolated Compile Terminal Log Page module with Zsh Termux Integration,
- * robust auto-scroll, control keys navigation bar, and clean tooling status indicators.
+ * Isolated Build Logs / Reports Page module inside the bottom sheet.
  */
 @Composable
 fun CompileTerminalLogPage(
@@ -170,18 +163,12 @@ fun CompileTerminalLogPage(
         }
     }
 
-    var terminalViewMode by remember { mutableStateOf(ZshManager.currentTerminalViewMode) } // 0 = Build Logs, 1 = Zsh Shell
-
     val showBuildLogsScrollToBottomButton =
-        terminalViewMode == 0 &&
-            terminalLogs.isNotEmpty() &&
+        terminalLogs.isNotEmpty() &&
             listState.canScrollForward &&
             distanceFromBottomPx > scrollButtonShowThresholdPx
 
     LaunchedEffect(terminalLogs.size, terminalLogs.lastOrNull()?.text) {
-        if (ZshManager.currentTerminalViewMode == 0 && terminalViewMode != 0) {
-            terminalViewMode = 0
-        }
         if (terminalLogs.isNotEmpty() && shouldAutoScroll && !listState.isScrollInProgress) {
             isProgrammaticScroll = true
             try {
@@ -191,27 +178,6 @@ fun CompileTerminalLogPage(
             }
         }
     }
-    var ctrlActive by remember { mutableStateOf(false) }
-    var altActive by remember { mutableStateOf(false) }
-    var activeZshSession by remember { mutableStateOf<TerminalSession?>(null) }
-
-    val handleControlKey: (String) -> Unit = { key ->
-        if (terminalViewMode == 1) {
-            sendKeyToZshSession(activeZshSession, key, ctrlActive, altActive)
-        } else {
-            val actionText = when (key) {
-                "Tab" -> "    "
-                "Esc" -> ""
-                else -> key
-            }
-            if (actionText.isNotEmpty()) {
-                val combined = if (ctrlActive) "Ctrl+$actionText" else if (altActive) "Alt+$actionText" else actionText
-                onRunCommand(combined)
-            }
-        }
-        ctrlActive = false
-        altActive = false
-    }
 
     Column(
         modifier = modifier
@@ -219,7 +185,7 @@ fun CompileTerminalLogPage(
             .background(DarkGrayDeepCanvas)
             .testTag("compile_terminal_log_page")
     ) {
-        // Terminal Header with Status Icon and Copy Icon Button
+        // Build Logs Header with Status Icon, Copy Icon Button, and MacBook Close Button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -233,7 +199,7 @@ fun CompileTerminalLogPage(
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Terminal,
+                    imageVector = Icons.Outlined.Description,
                     contentDescription = null,
                     tint = FlatPurple,
                     modifier = Modifier.size(20.dp)
@@ -244,7 +210,7 @@ fun CompileTerminalLogPage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Terminal",
+                        text = "Build Logs",
                         style = MaterialTheme.typography.titleMedium.copy(
                             color = TextHighContrast,
                             fontWeight = FontWeight.Bold,
@@ -263,7 +229,10 @@ fun CompileTerminalLogPage(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 // Backgroundless White Copy Icon Button
                 IconButton(
                     onClick = {
@@ -273,88 +242,51 @@ fun CompileTerminalLogPage(
                         }
                     },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(34.dp)
                         .testTag("copy_terminal_log_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "Copy Terminal Log",
+                        contentDescription = "Copy Build Log",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(40.dp).testTag("close_terminal_sheet_button")
+                // Compact circular MacBook red close button
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                        .testTag("close_terminal_sheet_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close",
-                        tint = TextMediumContrast,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(MacBookCloseRed)
+                            .border(1.dp, MacBookCloseBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MacBookCloseGlyph,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
         }
 
         HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
 
-        // Mode Switcher Tabs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(DarkGraySurface)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (terminalViewMode == 0) FlatPurple.copy(alpha = 0.25f) else DarkGrayDeepCanvas)
-                    .border(1.dp, if (terminalViewMode == 0) FlatPurple else DarkGrayBorder, RoundedCornerShape(6.dp))
-                    .clickable {
-                        terminalViewMode = 0
-                        ZshManager.currentTerminalViewMode = 0
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = "Build Logs",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (terminalViewMode == 0) TextHighContrast else TextMediumContrast,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (terminalViewMode == 1) FlatGreen.copy(alpha = 0.25f) else DarkGrayDeepCanvas)
-                    .border(1.dp, if (terminalViewMode == 1) FlatGreen else DarkGrayBorder, RoundedCornerShape(6.dp))
-                    .clickable {
-                        terminalViewMode = 1
-                        ZshManager.currentTerminalViewMode = 1
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = "Zsh Shell",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (terminalViewMode == 1) TextHighContrast else TextMediumContrast,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-            }
-        }
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-
         val terminalScrollConnection = remember {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (terminalViewMode == 0 && source == NestedScrollSource.UserInput && available.y > 0.5f) {
+                    if (source == NestedScrollSource.UserInput && available.y > 0.5f) {
                         shouldAutoScroll = false
                     }
                     return Offset.Zero
@@ -375,422 +307,105 @@ fun CompileTerminalLogPage(
             }
         }
 
-        // Terminal Content Body
+        // Build Logs Content Body
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .nestedScroll(terminalScrollConnection)
         ) {
-            if (terminalViewMode == 1) {
-                ZshTerminalPageView(
-                    ctrlActive = ctrlActive,
-                    altActive = altActive,
-                    onResetModifiers = {
-                        ctrlActive = false
-                        altActive = false
-                    },
-                    onSessionReady = { session ->
-                        activeZshSession = session
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (terminalLogs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "Build Logs",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                color = FlatPurple,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "No build logs yet.\nTap the Play button in the top bar to build the project.",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                color = TextMediumContrast,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                    }
+                }
             } else {
-                if (terminalLogs.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "OpenJDK 25 Native Terminal & Log",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = FlatPurple,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Execute shell commands, run OpenJDK 25 runtime ('java -version'),\nor tap 'Validate OpenJDK 25' below for automated test suite.",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = TextMediumContrast,
-                                    textAlign = TextAlign.Center
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        items(terminalLogs) { entry ->
-                            val textColor = when (entry.kind) {
-                                TerminalLogEntry.LineKind.COMMAND -> FlatPurple
-                                TerminalLogEntry.LineKind.STDOUT -> TextHighContrast
-                                TerminalLogEntry.LineKind.STDERR -> FlatRedError
-                                TerminalLogEntry.LineKind.SUCCESS -> FlatGreen
-                            }
-                            Text(
-                                text = entry.text,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = textColor,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = if (entry.kind == TerminalLogEntry.LineKind.COMMAND ||
-                                        entry.kind == TerminalLogEntry.LineKind.SUCCESS
-                                    ) {
-                                        FontWeight.SemiBold
-                                    } else {
-                                        FontWeight.Normal
-                                    }
-                                )
-                            )
-                        }
-                        item(key = "terminal_logs_bottom_anchor") {
-                            Spacer(modifier = Modifier.height(1.dp))
-                        }
-                    }
-                }
-
-                TerminalScrollToBottomButton(
-                    visible = showBuildLogsScrollToBottomButton,
-                    onClick = {
-                        shouldAutoScroll = true
-                        coroutineScope.launch {
-                            isProgrammaticScroll = true
-                            try {
-                                val targetIndex = currentTerminalLogs.size
-                                if (targetIndex > 0) {
-                                    listState.animateScrollToItem(targetIndex)
-                                    listState.scrollToItem(currentTerminalLogs.size)
-                                }
-                            } finally {
-                                isProgrammaticScroll = false
-                            }
-                        }
-                    },
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 10.dp)
-                        .zIndex(10f)
-                )
-            }
-        }
-
-        // Quick Action Chips & Control Keys Bar (without separate text input field)
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(DarkGraySurface)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            // Quick suggestion chips including OpenJDK 25 actions
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Dedicated OpenJDK 25 Suite Validation Chip
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(FlatPurple.copy(alpha = 0.2f))
-                        .border(1.dp, FlatPurple, RoundedCornerShape(6.dp))
-                        .clickable {
-                            terminalViewMode = 0
-                            ZshManager.currentTerminalViewMode = 0
-                            onValidateOpenJdk25()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Science,
-                        contentDescription = null,
-                        tint = FlatPurple,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Validate OpenJDK 25",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            color = TextHighContrast,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-
-                // Dedicated Gradle 9.8.2 Suite Validation Chip
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(FlatBlue.copy(alpha = 0.2f))
-                        .border(1.dp, FlatBlue, RoundedCornerShape(6.dp))
-                        .clickable {
-                            terminalViewMode = 0
-                            ZshManager.currentTerminalViewMode = 0
-                            onValidateGradle()
+                    items(terminalLogs) { entry ->
+                        val textColor = when (entry.kind) {
+                            TerminalLogEntry.LineKind.COMMAND -> FlatPurple
+                            TerminalLogEntry.LineKind.STDOUT -> TextHighContrast
+                            TerminalLogEntry.LineKind.STDERR -> FlatRedError
+                            TerminalLogEntry.LineKind.SUCCESS -> FlatGreen
                         }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Science,
-                        contentDescription = null,
-                        tint = FlatBlue,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Validate Gradle 9.8.2",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            color = TextHighContrast,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-
-                if (!isOpenJdk25Installed) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(FlatGreenSurface)
-                            .border(1.dp, FlatGreen, RoundedCornerShape(6.dp))
-                            .clickable { onInstallOpenJdk25() }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            tint = FlatGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Install OpenJDK 25",
+                            text = entry.text,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFamily,
-                                color = FlatGreen,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        )
-                    }
-                }
-
-                if (!isGradleInstalled) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(FlatBlue.copy(alpha = 0.15f))
-                            .border(1.dp, FlatBlue, RoundedCornerShape(6.dp))
-                            .clickable { onInstallGradle() }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            tint = FlatBlue,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Install Gradle 9.8.2",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                color = FlatBlue,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        )
-                    }
-                }
-
-                if (!isAndroidSdkInstalled || !isAapt2Installed) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(FlatGreenSurface)
-                            .border(1.dp, FlatGreen, RoundedCornerShape(6.dp))
-                            .clickable { onInstallAndroidSdk() }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            tint = FlatGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Install Android SDK & AAPT2",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                color = FlatGreen,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(FlatPurple.copy(alpha = 0.2f))
-                        .border(1.dp, FlatPurple, RoundedCornerShape(6.dp))
-                        .clickable { onRunSmokeTest() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Science,
-                        contentDescription = null,
-                        tint = FlatPurple,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Run APK Smoke Test",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            color = TextHighContrast,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-
-                val chips = listOf(
-                    "gradle --version",
-                    "gradle help",
-                    "gradle tasks",
-                    "java -version",
-                    "javac -version",
-                    "pwd",
-                    "ls -la"
-                )
-                for (chip in chips) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(DarkGrayDeepCanvas)
-                            .border(1.dp, DarkGrayBorder, RoundedCornerShape(6.dp))
-                            .clickable {
-                                if (terminalViewMode == 1 && activeZshSession != null) {
-                                    activeZshSession?.write("$chip\n")
+                                color = textColor,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = if (entry.kind == TerminalLogEntry.LineKind.COMMAND ||
+                                    entry.kind == TerminalLogEntry.LineKind.SUCCESS
+                                ) {
+                                    FontWeight.SemiBold
                                 } else {
-                                    onRunCommand(chip)
+                                    FontWeight.Normal
                                 }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = chip,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                color = if (chip.startsWith("gradle")) FlatBlue else FlatGreen,
-                                fontSize = 11.sp
                             )
                         )
+                    }
+                    item(key = "terminal_logs_bottom_anchor") {
+                        Spacer(modifier = Modifier.height(1.dp))
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            ControlKeysBar(
-                ctrlActive = ctrlActive,
-                altActive = altActive,
-                onToggleCtrl = { ctrlActive = !ctrlActive },
-                onToggleAlt = { altActive = !altActive },
-                onKeyClick = handleControlKey
-            )
-        }
-
-        if (builtApkRelativePath.isNotEmpty()) {
-            HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-            Row(
+            TerminalScrollToBottomButton(
+                visible = showBuildLogsScrollToBottomButton,
+                onClick = {
+                    shouldAutoScroll = true
+                    coroutineScope.launch {
+                        isProgrammaticScroll = true
+                        try {
+                            val targetIndex = currentTerminalLogs.size
+                            if (targetIndex > 0) {
+                                listState.animateScrollToItem(targetIndex)
+                                listState.scrollToItem(currentTerminalLogs.size)
+                            }
+                        } finally {
+                            isProgrammaticScroll = false
+                        }
+                    }
+                },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(DarkGraySurface)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "APK Ready",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = FlatGreen,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    Text(
-                        text = builtApkRelativePath,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            color = TextMediumContrast,
-                            fontSize = 10.sp
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(FlatGreenSurface)
-                        .border(1.dp, FlatGreen.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenApkFolder)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                        .testTag("open_apk_folder_button"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = "Open APK Folder",
-                        tint = FlatGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Open APK Folder",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = TextHighContrast,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                }
-            }
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 10.dp)
+                    .zIndex(10f)
+            )
         }
     }
 }
 
-private fun sendKeyToZshSession(session: TerminalSession?, key: String, ctrl: Boolean, alt: Boolean) {
+internal fun sendKeyToZshSession(session: TerminalSession?, key: String, ctrl: Boolean, alt: Boolean) {
     if (session == null) return
     val sequence = when (key) {
         "↑" -> "\u001b[A"

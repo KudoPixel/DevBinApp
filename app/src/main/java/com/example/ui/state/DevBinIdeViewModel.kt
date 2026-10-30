@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 
 enum class DevBinActiveScreen {
     WORKSPACE,
+    TERMINAL,
     SETTINGS,
     GRADLE_SETTINGS,
     JAVA_SETTINGS
@@ -223,6 +224,24 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         transientBanner = "Project ${blueprint.projectName} active in private storage"
         syncState(computeCompletions = false, forceCompletions = false)
         warmUpCompletionIndexAsync()
+    }
+
+    fun closeActiveProject() {
+        if (storageModule.hasActiveProject()) {
+            for (tab in tabManager.tabsSnapshot) {
+                if (tab.isModified) {
+                    storageModule.writeFile(tab.id, tab.content)
+                }
+            }
+        }
+        tabManager.clearAll()
+        storageModule.closeActiveProject()
+        currentDirectoryPath = ""
+        currentSearchQuery = ""
+        builtApkRelPath = ""
+        pendingApkInstallInfo = null
+        transientBanner = "Project closed"
+        syncState(computeCompletions = false, forceCompletions = false)
     }
 
     fun selectMavenRepository(repository: MavenRepositorySource) {
@@ -1519,29 +1538,32 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun createNewJavaFile(rawFileName: String) {
         if (!storageModule.hasActiveProject()) return
-        val sanitized = rawFileName.trim().replace(" ", "")
+        val sanitized = rawFileName.trim()
         if (sanitized.isEmpty()) return
         val pkg = storageModule.activePackageName.ifEmpty { "com.devbin.app" }
         val pkgDir = pkg.replace('.', '/')
-        val fileName = if (sanitized.contains(".")) sanitized else "$sanitized.java"
-        val className = fileName.substringBeforeLast(".")
-            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val fileName = sanitized
 
         val targetFolder = if (currentDirectoryPath.isNotEmpty()) {
             currentDirectoryPath
-        } else {
+        } else if (fileName.endsWith(".java", ignoreCase = true)) {
             "app/src/main/java/$pkgDir"
+        } else {
+            ""
         }
-        val fullPath = "$targetFolder/$fileName"
+        val fullPath = if (targetFolder.isNotEmpty()) "$targetFolder/$fileName" else fileName
 
-        val templateContent = if (fileName.endsWith(".java")) {
+        val templateContent = if (fileName.endsWith(".java", ignoreCase = true)) {
+            val className = fileName.substringBeforeLast(".")
+                .replace(" ", "")
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
             "package $pkg;\n\n" +
                 "public class $className {\n\n" +
                 "    public $className() {\n" +
                 "    }\n" +
                 "}\n"
         } else {
-            "// $fileName\n"
+            ""
         }
 
         storageModule.writeFile(fullPath, templateContent)
@@ -1664,6 +1686,17 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openTerminalScreen() {
+        ZshManager.currentTerminalViewMode = 1
+        currentScreen = DevBinActiveScreen.TERMINAL
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun navigateBackFromTerminal() {
+        currentScreen = DevBinActiveScreen.WORKSPACE
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
     fun openSettingsScreen() {
         currentToolchainSettings = ToolchainSettingsManager.getInstance().load(getApplication<Application>().filesDir)
         currentScreen = DevBinActiveScreen.SETTINGS
@@ -1687,6 +1720,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             DevBinActiveScreen.GRADLE_SETTINGS -> DevBinActiveScreen.SETTINGS
             DevBinActiveScreen.JAVA_SETTINGS -> DevBinActiveScreen.SETTINGS
             DevBinActiveScreen.SETTINGS -> DevBinActiveScreen.WORKSPACE
+            DevBinActiveScreen.TERMINAL -> DevBinActiveScreen.WORKSPACE
             DevBinActiveScreen.WORKSPACE -> DevBinActiveScreen.WORKSPACE
         }
         syncState(computeCompletions = false, forceCompletions = false)

@@ -28,6 +28,7 @@ import com.example.ui.modules.settings.DevBinSettingsScreen
 import com.example.ui.modules.settings.GradleSettingsScreen
 import com.example.ui.modules.settings.JavaSettingsScreen
 import com.example.ui.modules.tabbar.OpenFilesTabStrip
+import com.example.ui.modules.terminal.DedicatedTerminalScreen
 import com.example.ui.modules.topbar.DevBinHeaderBar
 import com.example.ui.state.DevBinActiveScreen
 import com.example.ui.state.DevBinIdeViewModel
@@ -66,6 +67,12 @@ fun DevBinWorkspaceScreen(
                 .weight(1f)
         ) {
             when (state.activeScreen) {
+                DevBinActiveScreen.TERMINAL -> {
+                    DedicatedTerminalScreen(
+                        onNavigateBack = ideViewModel::navigateBackFromTerminal
+                    )
+                }
+
                 DevBinActiveScreen.SETTINGS -> {
                     DevBinSettingsScreen(
                         settings = state.toolchainSettings,
@@ -114,6 +121,7 @@ fun DevBinWorkspaceScreen(
                                 hasActiveProject = state.hasActiveProject,
                                 isBuilding = state.isBuilding,
                                 onRunBuild = ideViewModel::runProjectBuild,
+                                onOpenTerminal = ideViewModel::openTerminalScreen,
                                 onOpenSettings = ideViewModel::openSettingsScreen
                             )
                         }
@@ -193,6 +201,7 @@ fun DevBinWorkspaceScreen(
                             onToggleDependency = ideViewModel::toggleDependency,
                             onOpenBuildGradleFile = ideViewModel::openBuildGradleInEditor,
                             onCreateProject = ideViewModel::createProjectFromTemplate,
+                            onCloseProject = ideViewModel::closeActiveProject,
                             onCreateJavaFile = ideViewModel::createNewJavaFile,
                             onDeleteFile = ideViewModel::deleteFile,
                             onRunCommand = ideViewModel::runInteractiveShellCommand,

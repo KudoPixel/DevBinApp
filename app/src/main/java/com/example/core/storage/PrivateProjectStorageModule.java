@@ -119,6 +119,13 @@ public final class PrivateProjectStorageModule {
         saveActiveProjectMetadata();
     }
 
+    public void closeActiveProject() {
+        this.activeProjectName = "";
+        this.activePackageName = "";
+        this.lastOpenFileRelativePath = "";
+        saveActiveProjectMetadata();
+    }
+
     /**
      * Resolves a user-supplied terminal file path (supporting {@code ~}, {@code ~/...},
      * {@code .}, {@code ..}, relative subdirectories/filenames, and absolute paths)
