@@ -54,6 +54,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,8 +66,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +86,7 @@ import com.example.core.completion.CompletionCandidate
 import com.example.core.formatter.JavaSourceFormatter
 import com.example.core.zoom.ZoomScaleController
 import com.example.ui.modules.completion.CompletionPopupOverlay
+import com.example.ui.modules.completion.DEFAULT_MAX_COMPLETION_POPUP_HEIGHT
 import com.example.ui.modules.gesture.twoFingerPinchZoom
 import com.example.ui.modules.terminal.ControlKeysBar
 import com.example.ui.modules.syntax.JavaSyntaxVisualTransformation
@@ -221,8 +226,30 @@ fun JavaEditorCanvas(
         }
     }
 
+    val density = LocalDensity.current
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
     val (currentLine, currentColumn) = remember(textFieldValue.text, textFieldValue.selection.start) {
         computeLineAndColumn(textFieldValue.text, textFieldValue.selection.start)
+    }
+
+    LaunchedEffect(currentLine, textFieldValue.selection.start, viewportHeightPx) {
+        if (viewportHeightPx <= 0) return@LaunchedEffect
+        val topPadPx = with(density) { 12.dp.toPx() }
+        val rowHeightPx = with(density) { scaledLineRowHeightDp.toPx() }
+        val lineTopPx = topPadPx + (currentLine - 1) * rowHeightPx
+        val lineBottomPx = lineTopPx + rowHeightPx
+        val currentScroll = verticalScrollState.value
+        val bottomMarginPx = with(density) { 24.dp.toPx() }
+        val topMarginPx = with(density) { 8.dp.toPx() }
+        if (lineBottomPx + bottomMarginPx > currentScroll + viewportHeightPx) {
+            val target = (lineBottomPx + bottomMarginPx - viewportHeightPx).toInt().coerceAtLeast(0)
+            verticalScrollState.scrollTo(target)
+        } else if (lineTopPx - topMarginPx < currentScroll) {
+            val target = (lineTopPx - topMarginPx).toInt().coerceAtLeast(0)
+            verticalScrollState.scrollTo(target)
+        }
     }
 
     val lineSymbolMap = remember(analysisSnapshot) {
@@ -264,6 +291,7 @@ fun JavaEditorCanvas(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onSizeChanged { viewportHeightPx = it.height }
                     .twoFingerPinchZoom(
                         key = activeTabId,
                         onZoomFactor = onPinchZoom
@@ -392,6 +420,9 @@ fun JavaEditorCanvas(
                                 lineHeight = scaledLineHeightSp,
                                 color = TextHighContrast
                             ),
+                            onTextLayout = { layoutResult ->
+                                textLayoutResult = layoutResult
+                            },
                             cursorBrush = SolidColor(FlatPurple),
                             visualTransformation = syntaxTransformation,
                             modifier = Modifier
@@ -401,15 +432,96 @@ fun JavaEditorCanvas(
                     }
                 }
 
-                // 3. Floating Smart Code Completion Suggestions Overlay
+                // 3. Floating Smart Code Completion Suggestions Overlay (Positioned Above or Below Active Line)
                 if (completionCandidates.isNotEmpty()) {
-                    CompletionPopupOverlay(
-                        prefixLabel = completionPrefix,
-                        candidates = completionCandidates,
-                        onSelectCandidate = onAcceptCompletion,
-                        onDismiss = onDismissCompletion,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    val topPaddingDp = 12.dp
+                    val lineClearanceDp = 4.dp
+                    val edgeMarginDp = 4.dp
+                    val minUsablePopupHeightDp = 58.dp
+                    val maxDefinedHeightDp = DEFAULT_MAX_COMPLETION_POPUP_HEIGHT
+
+                    val viewportHeightDp = if (viewportHeightPx > 0) {
+                        with(density) { viewportHeightPx.toDp() }
+                    } else {
+                        320.dp
+                    }
+                    val scrollOffsetDp = with(density) { verticalScrollState.value.toDp() }
+
+                    val safeCursor = textFieldValue.selection.start.coerceIn(0, textFieldValue.text.length)
+                    val cursorRect = try {
+                        textLayoutResult?.getCursorRect(safeCursor)
+                    } catch (_: Throwable) {
+                        null
+                    }
+
+                    val lineTopInContentDp = if (cursorRect != null && cursorRect.height > 0f) {
+                        topPaddingDp + with(density) { cursorRect.top.toDp() }
+                    } else {
+                        topPaddingDp + scaledLineRowHeightDp * (currentLine - 1)
+                    }
+                    val lineBottomInContentDp = if (cursorRect != null && cursorRect.height > 0f) {
+                        topPaddingDp + with(density) { cursorRect.bottom.toDp() }
+                    } else {
+                        lineTopInContentDp + scaledLineRowHeightDp
+                    }
+
+                    val rawLineTopDp = lineTopInContentDp - scrollOffsetDp
+                    val rawLineBottomDp = lineBottomInContentDp - scrollOffsetDp
+                    val activeLineHeightDp = (rawLineBottomDp - rawLineTopDp).coerceAtLeast(scaledLineRowHeightDp)
+
+                    val clampedLineTopDp = if (viewportHeightDp > activeLineHeightDp) {
+                        rawLineTopDp.coerceIn(0.dp, viewportHeightDp - activeLineHeightDp)
+                    } else {
+                        0.dp
+                    }
+                    val clampedLineBottomDp = (clampedLineTopDp + activeLineHeightDp).coerceAtMost(viewportHeightDp)
+
+                    val availableAboveDp = (clampedLineTopDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
+                    val availableBelowDp = (viewportHeightDp - clampedLineBottomDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
+
+                    // Priority 1: If there is enough room above the active line, place above (clamped to min(maxDefinedHeightDp, availableAboveDp))
+                    // Priority 2: Otherwise, if there is room below the active line, place below (clamped to min(maxDefinedHeightDp, availableBelowDp))
+                    val showAbove = availableAboveDp >= minUsablePopupHeightDp ||
+                        (availableAboveDp > availableBelowDp && availableBelowDp < minUsablePopupHeightDp)
+
+                    if (showAbove) {
+                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableAboveDp).coerceAtLeast(44.dp)
+                        val aboveContainerHeightDp = (clampedLineTopDp - lineClearanceDp).coerceAtLeast(effectiveMaxHeightDp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(aboveContainerHeightDp)
+                                .padding(top = edgeMarginDp)
+                                .align(Alignment.TopCenter),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            CompletionPopupOverlay(
+                                prefixLabel = completionPrefix,
+                                candidates = completionCandidates,
+                                onSelectCandidate = onAcceptCompletion,
+                                onDismiss = onDismissCompletion,
+                                maxPopupHeight = effectiveMaxHeightDp
+                            )
+                        }
+                    } else {
+                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableBelowDp).coerceAtLeast(44.dp)
+                        val belowTopOffsetDp = (clampedLineBottomDp + lineClearanceDp).coerceAtLeast(0.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = belowTopOffsetDp, bottom = edgeMarginDp)
+                                .align(Alignment.TopCenter),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            CompletionPopupOverlay(
+                                prefixLabel = completionPrefix,
+                                candidates = completionCandidates,
+                                onSelectCandidate = onAcceptCompletion,
+                                onDismiss = onDismissCompletion,
+                                maxPopupHeight = effectiveMaxHeightDp
+                            )
+                        }
+                    }
                 }
 
                 // 3.4 Attached Top-Right Chevron Toggle Button for ControlKeysBar (shaftless arrow)
