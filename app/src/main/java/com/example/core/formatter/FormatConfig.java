@@ -2,9 +2,13 @@ package com.example.core.formatter;
 
 /**
  * Immutable configuration parameters for source code formatting and auto-indentation.
- * Responsibility: Hold formatting preferences and detect indentation patterns from existing files.
+ * Responsibility: Hold formatting preferences and detect indentation patterns from existing files
+ * in O(1) bounded time with zero full-file string copies or regex splits.
  */
 public final class FormatConfig {
+    private static final int MAX_SAMPLE_CHARS = 8192;
+    private static final int MAX_SAMPLE_NON_EMPTY_LINES = 80;
+
     private final int indentSize;
     private final boolean useTabs;
     private final boolean trimTrailingSpaces;
@@ -39,6 +43,7 @@ public final class FormatConfig {
 
     /**
      * Detects the indentation pattern from existing file content and optional file name / extension.
+     * Scans a bounded prefix of the file directly without allocating full-file line arrays.
      */
     public static FormatConfig detectFromSource(String rawSource, String fileNameOrExt) {
         boolean defaultTwoSpaces = isTwoSpaceDefaultExtension(fileNameOrExt);
@@ -46,7 +51,7 @@ public final class FormatConfig {
             return new FormatConfig(defaultTwoSpaces ? 2 : 4, false, true, 1);
         }
 
-        String[] lines = rawSource.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        final int limit = Math.min(rawSource.length(), MAX_SAMPLE_CHARS);
         int tabIndentedLines = 0;
         int spaceIndentedLines = 0;
         int twoSpaceSteps = 0;
@@ -54,43 +59,68 @@ public final class FormatConfig {
         int twoSpaceOddMultiples = 0;
         int fourSpaceMultiples = 0;
         int prevSpaces = 0;
+        int sampledLines = 0;
 
-        for (String line : lines) {
-            if (line.isEmpty()) {
-                continue;
-            }
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("*")) {
-                continue;
-            }
-
-            char firstChar = line.charAt(0);
-            if (firstChar == '\t') {
-                tabIndentedLines++;
-                continue;
-            }
-
-            int spaces = 0;
-            while (spaces < line.length() && line.charAt(spaces) == ' ') {
-                spaces++;
-            }
-
-            if (spaces > 0) {
-                spaceIndentedLines++;
-                if (spaces % 4 == 0) {
-                    fourSpaceMultiples++;
-                } else if (spaces % 2 == 0) {
-                    twoSpaceOddMultiples++;
+        int lineStart = 0;
+        while (lineStart < limit && sampledLines < MAX_SAMPLE_NON_EMPTY_LINES) {
+            int lineEnd = lineStart;
+            while (lineEnd < limit) {
+                char ch = rawSource.charAt(lineEnd);
+                if (ch == '\n' || ch == '\r') {
+                    break;
                 }
+                lineEnd++;
+            }
 
-                int delta = Math.abs(spaces - prevSpaces);
-                if (delta == 2) {
-                    twoSpaceSteps++;
-                } else if (delta == 4) {
-                    fourSpaceSteps++;
+            int nextStart = lineEnd + 1;
+            if (lineEnd < limit && rawSource.charAt(lineEnd) == '\r'
+                    && nextStart < limit && rawSource.charAt(nextStart) == '\n') {
+                nextStart++;
+            }
+
+            if (lineEnd > lineStart) {
+                char firstChar = rawSource.charAt(lineStart);
+                if (firstChar == '\t') {
+                    // Check that the line has non-whitespace content and isn't a block comment '*' line
+                    int nonWs = lineStart;
+                    while (nonWs < lineEnd && (rawSource.charAt(nonWs) == '\t' || rawSource.charAt(nonWs) == ' ')) {
+                        nonWs++;
+                    }
+                    if (nonWs < lineEnd && rawSource.charAt(nonWs) != '*') {
+                        tabIndentedLines++;
+                        sampledLines++;
+                    }
+                } else {
+                    int spaces = 0;
+                    int pos = lineStart;
+                    while (pos < lineEnd && rawSource.charAt(pos) == ' ') {
+                        spaces++;
+                        pos++;
+                    }
+                    // Skip blank lines and Javadoc '*' continuation lines
+                    if (pos < lineEnd && rawSource.charAt(pos) != '*' && rawSource.charAt(pos) != '\t') {
+                        sampledLines++;
+                        if (spaces > 0) {
+                            spaceIndentedLines++;
+                            if (spaces % 4 == 0) {
+                                fourSpaceMultiples++;
+                            } else if (spaces % 2 == 0) {
+                                twoSpaceOddMultiples++;
+                            }
+
+                            int delta = Math.abs(spaces - prevSpaces);
+                            if (delta == 2) {
+                                twoSpaceSteps++;
+                            } else if (delta == 4) {
+                                fourSpaceSteps++;
+                            }
+                        }
+                        prevSpaces = spaces;
+                    }
                 }
             }
-            prevSpaces = spaces;
+
+            lineStart = nextStart;
         }
 
         if (tabIndentedLines > spaceIndentedLines && tabIndentedLines > 0) {
@@ -138,6 +168,12 @@ public final class FormatConfig {
     public String getIndentUnit() {
         if (useTabs) {
             return "\t";
+        }
+        if (indentSize == 4) {
+            return "    ";
+        }
+        if (indentSize == 2) {
+            return "  ";
         }
         StringBuilder sb = new StringBuilder(indentSize);
         for (int i = 0; i < indentSize; i++) {

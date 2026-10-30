@@ -90,12 +90,33 @@ public final class JavaCodeAnalyzer {
         }
     }
 
+    private static final AnalysisSnapshot EMPTY_SNAPSHOT =
+            new AnalysisSnapshot("", "", Collections.emptyList(), Collections.emptyList(), 1, 0, 0);
+
+    private volatile String cachedAnalyzeSource;
+    private volatile int cachedAnalyzeHash;
+    private volatile AnalysisSnapshot cachedAnalyzeSnapshot;
+
+    private volatile String cachedExtractSource;
+    private volatile int cachedExtractHash;
+    private volatile List<ParsedClassInfo> cachedExtractClasses;
+
     public AnalysisSnapshot analyze(String source) {
         if (source == null || source.isEmpty()) {
-            return new AnalysisSnapshot("", "", new ArrayList<>(), new ArrayList<>(), 1, 0, 0);
+            return EMPTY_SNAPSHOT;
         }
 
-        String[] lines = source.split("\n", -1);
+        int sourceHash = source.hashCode();
+        String prevSource = cachedAnalyzeSource;
+        AnalysisSnapshot prevSnap = cachedAnalyzeSnapshot;
+        if (prevSnap != null && prevSource != null
+                && source.length() == prevSource.length()
+                && sourceHash == cachedAnalyzeHash
+                && source.equals(prevSource)) {
+            return prevSnap;
+        }
+
+        List<String> lines = splitLinesFast(source);
         List<CodeSymbol> symbols = new ArrayList<>();
         List<CodeDiagnostic> diagnostics = new ArrayList<>();
 
@@ -109,9 +130,9 @@ public final class JavaCodeAnalyzer {
 
         Deque<ActiveClassScope> classScopeStack = new ArrayDeque<>();
 
-        for (int i = 0; i < lines.length; i++) {
+        for (int i = 0; i < lines.size(); i++) {
             int lineNum = i + 1;
-            String rawLine = lines[i];
+            String rawLine = lines.get(i);
             int braceDepthAtLineStart = braceBalance;
             boolean wasInBlockCommentAtStart = inBlockComment;
 
@@ -274,15 +295,19 @@ public final class JavaCodeAnalyzer {
             ));
         }
 
-        return new AnalysisSnapshot(
+        AnalysisSnapshot snapshot = new AnalysisSnapshot(
                 packageName,
                 primaryTypeName,
                 symbols,
                 diagnostics,
-                lines.length,
+                lines.size(),
                 braceBalance,
                 parenBalance
         );
+        cachedAnalyzeSource = source;
+        cachedAnalyzeHash = sourceHash;
+        cachedAnalyzeSnapshot = snapshot;
+        return snapshot;
     }
 
     /**
@@ -294,7 +319,17 @@ public final class JavaCodeAnalyzer {
             return Collections.emptyList();
         }
 
-        String[] lines = source.split("\n", -1);
+        int sourceHash = source.hashCode();
+        String prevSource = cachedExtractSource;
+        List<ParsedClassInfo> prevClasses = cachedExtractClasses;
+        if (prevClasses != null && prevSource != null
+                && source.length() == prevSource.length()
+                && sourceHash == cachedExtractHash
+                && source.equals(prevSource)) {
+            return prevClasses;
+        }
+
+        List<String> lines = splitLinesFast(source);
         String packageName = "";
         int braceBalance = 0;
         boolean inBlockComment = false;
@@ -302,9 +337,9 @@ public final class JavaCodeAnalyzer {
         Deque<ActiveClassScope> classScopeStack = new ArrayDeque<>();
         Map<String, ActiveClassScope> collectedClasses = new LinkedHashMap<>();
 
-        for (int i = 0; i < lines.length; i++) {
+        for (int i = 0; i < lines.size(); i++) {
             int lineNum = i + 1;
-            String rawLine = lines[i];
+            String rawLine = lines.get(i);
             int braceDepthAtLineStart = braceBalance;
             boolean wasInBlockCommentAtStart = inBlockComment;
 
@@ -439,7 +474,30 @@ public final class JavaCodeAnalyzer {
                     Collections.unmodifiableList(new ArrayList<>(scope.fields))
             ));
         }
-        return result;
+        List<ParsedClassInfo> unmodifiable = Collections.unmodifiableList(result);
+        cachedExtractSource = source;
+        cachedExtractHash = sourceHash;
+        cachedExtractClasses = unmodifiable;
+        return unmodifiable;
+    }
+
+    private static List<String> splitLinesFast(String source) {
+        int len = source.length();
+        List<String> lines = new ArrayList<>(Math.max(16, len / 36));
+        int start = 0;
+        while (start <= len) {
+            int nextNewline = source.indexOf('\n', start);
+            if (nextNewline < 0) {
+                lines.add(source.substring(start));
+                break;
+            }
+            int end = (nextNewline > start && source.charAt(nextNewline - 1) == '\r')
+                    ? nextNewline - 1
+                    : nextNewline;
+            lines.add(source.substring(start, end));
+            start = nextNewline + 1;
+        }
+        return lines;
     }
 
     private static void parseInlineClassBodyMembers(String inlineBody, int lineNum, ActiveClassScope scope) {

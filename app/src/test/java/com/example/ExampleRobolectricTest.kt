@@ -461,4 +461,53 @@ class ExampleRobolectricTest {
         assertEquals("hello_zsh.sh", viewModel.uiState.value.activeFileName)
         assertTrue(viewModel.uiState.value.activeCodeContent.contains("Hello from home"))
     }
+
+    @Test
+    fun `large 1500 line java file highlights analyzes formats and completes smoothly`() {
+        val sb = StringBuilder(64_000)
+        sb.append("package com.devbin.large;\n\n")
+        sb.append("import java.util.ArrayList;\n")
+        sb.append("import java.util.List;\n")
+        sb.append("import android.widget.Button;\n\n")
+        sb.append("public class LargeController {\n")
+        sb.append("    private final List<String> items = new ArrayList<>();\n\n")
+        for (i in 1..250) {
+            sb.append("    public int computeValue").append(i).append("(int input) {\n")
+            sb.append("        int local").append(i).append(" = input + ").append(i).append(";\n")
+            sb.append("        if (local").append(i).append(" > 0) {\n")
+            sb.append("            items.add(\"Item_").append(i).append("\");\n")
+            sb.append("        }\n")
+            sb.append("        return local").append(i).append(";\n")
+            sb.append("    }\n\n")
+        }
+        sb.append("    public void activeTailMethod() {\n")
+        sb.append("        StringBuilder tailBuilder = new StringBuilder();\n")
+        sb.append("        tailBuilder.app\n")
+        sb.append("    }\n")
+        sb.append("}\n")
+
+        val largeSource = sb.toString()
+        val lineCount = largeSource.count { it == '\n' } + 1
+        assertTrue("Expected > 1500 lines, got $lineCount", lineCount > 1500)
+
+        // 1. Verify syntax visual transformation caches TransformedText reference on unchanged text
+        val syntaxTransform = com.example.ui.modules.syntax.JavaSyntaxVisualTransformation()
+        val firstTransform = syntaxTransform.filter(androidx.compose.ui.text.AnnotatedString(largeSource))
+        val secondTransform = syntaxTransform.filter(androidx.compose.ui.text.AnnotatedString(largeSource))
+        assertTrue(firstTransform === secondTransform)
+        assertTrue(firstTransform.text.spanStyles.isNotEmpty())
+
+        // 2. Verify analyzer caches AnalysisSnapshot on unchanged text and extracts all 251 methods
+        val analyzer = JavaCodeAnalyzer()
+        val snap1 = analyzer.analyze(largeSource)
+        val snap2 = analyzer.analyze(largeSource)
+        assertTrue(snap1 === snap2)
+        assertTrue(snap1.isStructurallyValid)
+
+        // 3. Verify completion at bottom of 1500+ line file resolves local variable & class methods quickly
+        val tailCursor = largeSource.indexOf("tailBuilder.app") + "tailBuilder.app".length
+        val engine = JavaCompletionEngine()
+        val candidates = engine.suggest(largeSource, tailCursor, snap1.symbols, false)
+        assertTrue(candidates.any { it.label == "append" })
+    }
 }

@@ -772,14 +772,17 @@ public final class JavaCompletionEngine {
             );
         }
         String text = source.toString();
+        int textLen = text.length();
+        String headerSlice = textLen > 24576 ? text.substring(0, 24576) : text;
+
         String packageName = "";
-        Matcher pkgMatcher = PACKAGE_PATTERN.matcher(text);
+        Matcher pkgMatcher = PACKAGE_PATTERN.matcher(headerSlice);
         if (pkgMatcher.find()) {
             packageName = pkgMatcher.group(1);
         }
 
         Map<String, String> importedTypes = new HashMap<>();
-        Matcher impMatcher = IMPORT_PATTERN.matcher(text);
+        Matcher impMatcher = IMPORT_PATTERN.matcher(headerSlice);
         while (impMatcher.find()) {
             String fqcn = impMatcher.group(1);
             if (!fqcn.endsWith(".*")) {
@@ -792,7 +795,7 @@ public final class JavaCompletionEngine {
 
         String primaryClassName = "";
         String superClassName = "";
-        Matcher clsMatcher = CLASS_HEADER_PATTERN.matcher(text);
+        Matcher clsMatcher = CLASS_HEADER_PATTERN.matcher(headerSlice);
         if (clsMatcher.find()) {
             primaryClassName = clsMatcher.group(1) != null ? clsMatcher.group(1) : "";
             superClassName = clsMatcher.group(2) != null ? clsMatcher.group(2) : "";
@@ -807,19 +810,26 @@ public final class JavaCompletionEngine {
                     allVars.put(sym.getName(), stripGenericsAndArray(sym.getReturnOrFieldType()));
                 } else if (sym.getKind() == CodeSymbol.Kind.METHOD) {
                     methodReturnTypes.put(sym.getName(), stripGenericsAndArray(sym.getReturnOrFieldType()));
+                } else if (sym.getKind() == CodeSymbol.Kind.IMPORT && sym.getSignature() != null) {
+                    String imp = sym.getSignature();
+                    if (!imp.endsWith(".*") && !sym.getName().isEmpty()) {
+                        importedTypes.putIfAbsent(sym.getName(), imp);
+                    }
                 }
             }
         }
 
-        // Scan variable & parameter declarations in the file up to cursorOffset
-        int safeCursor = Math.max(0, Math.min(cursorOffset, text.length()));
-        String prefixSource = text.substring(0, safeCursor);
+        // Scan variable & parameter declarations in the enclosing method and a bounded window around cursorOffset
+        int safeCursor = Math.max(0, Math.min(cursorOffset, textLen));
+        int windowStart = Math.max(0, safeCursor - 16384);
+        int windowEnd = Math.min(textLen, safeCursor + 4096);
+        String prefixWindow = text.substring(windowStart, safeCursor);
 
-        // Find enclosing method body start so local variables in scope are prioritized
-        int enclosingMethodStart = findEnclosingMethodStart(prefixSource);
-        String activeScopeSlice = enclosingMethodStart >= 0
-                ? prefixSource.substring(enclosingMethodStart)
-                : prefixSource;
+        int enclosingMethodStartInWindow = findEnclosingMethodStart(prefixWindow);
+        String activeScopeSlice = enclosingMethodStartInWindow >= 0
+                ? prefixWindow.substring(enclosingMethodStartInWindow)
+                : prefixWindow;
+        int absoluteEnclosingMethodStart = windowStart + Math.max(0, enclosingMethodStartInWindow);
 
         Map<String, String> localScopeVars = new LinkedHashMap<>();
         Matcher scopeVarMatcher = VAR_DECL_PATTERN.matcher(activeScopeSlice);
@@ -833,7 +843,8 @@ public final class JavaCompletionEngine {
             }
         }
 
-        Matcher fileVarMatcher = VAR_DECL_PATTERN.matcher(text);
+        String localizedWindow = text.substring(windowStart, windowEnd);
+        Matcher fileVarMatcher = VAR_DECL_PATTERN.matcher(localizedWindow);
         while (fileVarMatcher.find()) {
             String rawType = fileVarMatcher.group(1);
             String varName = fileVarMatcher.group(2);
@@ -842,7 +853,7 @@ public final class JavaCompletionEngine {
             }
         }
 
-        Matcher newAssignMatcher = NEW_ASSIGN_PATTERN.matcher(text);
+        Matcher newAssignMatcher = NEW_ASSIGN_PATTERN.matcher(localizedWindow);
         while (newAssignMatcher.find()) {
             String varName = newAssignMatcher.group(1);
             String constructedType = newAssignMatcher.group(2);
@@ -855,7 +866,8 @@ public final class JavaCompletionEngine {
                         || "var".equals(existingType)
                         || "Object".equals(existingType)) {
                     allVars.put(varName, cleanType);
-                    if (newAssignMatcher.start() >= enclosingMethodStart && newAssignMatcher.start() <= safeCursor) {
+                    int matchAbsOffset = windowStart + newAssignMatcher.start();
+                    if (matchAbsOffset >= absoluteEnclosingMethodStart && matchAbsOffset <= safeCursor) {
                         localScopeVars.put(varName, cleanType);
                     }
                 }

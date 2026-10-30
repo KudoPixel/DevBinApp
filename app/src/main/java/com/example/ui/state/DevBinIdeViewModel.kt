@@ -1255,20 +1255,38 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val oldCursor = active.cursorIndex
         val textChanged = oldText != newText
         if (textChanged) {
-            val adjusted = sourceFormatter.applySmartTypingAdjustments(
-                oldText,
-                oldCursor,
-                oldCursor,
-                newText,
-                newCursorIndex,
-                active.id
-            )
+            val safeCursor = newCursorIndex.coerceIn(0, newText.length)
+            val adjusted = if (newText.length == oldText.length + 1 && safeCursor > 0 &&
+                (newText[safeCursor - 1] == '\n' || newText[safeCursor - 1] == '}')
+            ) {
+                sourceFormatter.applySmartTypingAdjustments(
+                    oldText,
+                    oldCursor,
+                    oldCursor,
+                    newText,
+                    safeCursor,
+                    active.id
+                )
+            } else {
+                JavaSourceFormatter.EditTransformResult(newText, safeCursor, false)
+            }
             tabManager.updateActiveBuffer(adjusted.text, adjusted.cursorIndex)
             transientBanner = null
+            syncEditorTypingStateAsync(computeCompletions = true, forceCompletions = false)
         } else {
-            tabManager.updateActiveBuffer(newText, newCursorIndex)
+            val safeCursor = newCursorIndex.coerceIn(0, newText.length)
+            if (oldCursor == safeCursor) return
+            tabManager.updateActiveBuffer(newText, safeCursor)
+            val currentSnap = _uiState.value.analysisSnapshot
+            val cursorLine = countLinesUpTo(newText, safeCursor)
+            val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
+            _uiState.value = _uiState.value.copy(
+                activeCursorIndex = safeCursor,
+                scopeBreadcrumb = breadcrumb,
+                completionPrefix = "",
+                completionCandidates = emptyList()
+            )
         }
-        syncEditorTypingStateAsync(computeCompletions = textChanged, forceCompletions = false)
     }
 
     fun insertSymbolOrSnippet(symbolText: String) {
@@ -1398,6 +1416,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val content = active.content
         val cursor = active.cursorIndex
         val tabId = active.id
+        val isJavaTab = active.extension.equals("java", ignoreCase = true) || tabId.endsWith(".java")
         val projectRoot = storageModule.activeProjectRootDir
         val enabledDeps = _uiState.value.enabledDependencyKeys
 
@@ -1420,14 +1439,16 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         // 2. Compute AST analysis and dynamic code completion off the main thread
         completionAnalysisJob?.cancel()
         completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
-            for (tab in openTabsSnapshot) {
-                if (tab.extension.equals("java", ignoreCase = true) || tab.id.endsWith(".java")) {
-                    completionEngine.librarySymbolIndexer.updateInMemorySource(tab.id, tab.content)
-                }
+            if (!forceCompletions && content.length > 8192) {
+                kotlinx.coroutines.delay(25L)
+            }
+
+            if (isJavaTab) {
+                completionEngine.librarySymbolIndexer.updateInMemorySource(tabId, content)
             }
 
             val snapshot = codeAnalyzer.analyze(content)
-            val cursorLine = content.take(cursor.coerceIn(0, content.length)).count { it == '\n' } + 1
+            val cursorLine = countLinesUpTo(content, cursor)
             val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
 
             val (prefix, candidates) = if (computeCompletions || forceCompletions) {
@@ -1531,13 +1552,24 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         syncState(computeCompletions = false, forceCompletions = false)
     }
 
+    private fun countLinesUpTo(text: String, cursorOffset: Int): Int {
+        val safeLimit = cursorOffset.coerceIn(0, text.length)
+        var line = 1
+        for (i in 0 until safeLimit) {
+            if (text[i] == '\n') {
+                line++
+            }
+        }
+        return line
+    }
+
     private fun syncState(computeCompletions: Boolean, forceCompletions: Boolean) {
         val active = tabManager.activeTab
         val content = active?.content.orEmpty()
         val cursor = active?.cursorIndex ?: 0
 
         val snapshot = codeAnalyzer.analyze(content)
-        val cursorLine = content.take(cursor.coerceIn(0, content.length)).count { it == '\n' } + 1
+        val cursorLine = countLinesUpTo(content, cursor)
         val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
 
         val buildGradleContent = if (storageModule.hasActiveProject()) {

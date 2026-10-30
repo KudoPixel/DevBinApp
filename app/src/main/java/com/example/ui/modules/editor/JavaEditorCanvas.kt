@@ -1,11 +1,15 @@
 package com.example.ui.modules.editor
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,8 +68,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -77,6 +85,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -88,8 +98,8 @@ import com.example.core.zoom.ZoomScaleController
 import com.example.ui.modules.completion.CompletionPopupOverlay
 import com.example.ui.modules.completion.DEFAULT_MAX_COMPLETION_POPUP_HEIGHT
 import com.example.ui.modules.gesture.twoFingerPinchZoom
-import com.example.ui.modules.terminal.ControlKeysBar
 import com.example.ui.modules.syntax.JavaSyntaxVisualTransformation
+import com.example.ui.modules.terminal.ControlKeysBar
 import com.example.ui.theme.DarkGrayBackground
 import com.example.ui.theme.DarkGrayBorder
 import com.example.ui.theme.DarkGrayDeepCanvas
@@ -120,7 +130,7 @@ private const val BASE_GUTTER_WIDTH_DP = 56f
 /**
  * Isolated Java Code Editor Canvas & Bottom Workspace Bar module.
  * Responsibility: Render syntax-highlighted editable code buffer with two-finger pinch-to-zoom,
- * synchronized line numbers, completion popup, quick symbol strip, and unified bottom control bar.
+ * viewport-virtualized line numbers, completion popup, quick symbol strip, and unified bottom control bar.
  */
 @Composable
 fun JavaEditorCanvas(
@@ -167,6 +177,7 @@ fun JavaEditorCanvas(
         var lastScroll = verticalScrollState.value
         var downAccumulated = 0
         var upAccumulated = 0
+        var currentlyVisible = true
         snapshotFlow { verticalScrollState.value }
             .collect { currentScroll ->
                 val delta = currentScroll - lastScroll
@@ -174,17 +185,22 @@ fun JavaEditorCanvas(
                 if (currentScroll <= 12) {
                     downAccumulated = 0
                     upAccumulated = 0
-                    onHeaderBarVisibilityChange(true)
+                    if (!currentlyVisible) {
+                        currentlyVisible = true
+                        onHeaderBarVisibilityChange(true)
+                    }
                 } else if (delta > 0) {
                     downAccumulated += delta
                     upAccumulated = 0
-                    if (downAccumulated >= 24) {
+                    if (downAccumulated >= 24 && currentlyVisible) {
+                        currentlyVisible = false
                         onHeaderBarVisibilityChange(false)
                     }
                 } else if (delta < 0) {
                     upAccumulated += (-delta)
                     downAccumulated = 0
-                    if (upAccumulated >= 36) {
+                    if (upAccumulated >= 36 && !currentlyVisible) {
+                        currentlyVisible = true
                         onHeaderBarVisibilityChange(true)
                     }
                 }
@@ -266,6 +282,15 @@ fun JavaEditorCanvas(
         map
     }
 
+    val editorTextStyle = remember(scaledCodeFontSp, scaledLineHeightSp) {
+        TextStyle(
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = scaledCodeFontSp,
+            lineHeight = scaledLineHeightSp,
+            color = TextHighContrast
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -299,7 +324,7 @@ fun JavaEditorCanvas(
                     .testTag("java_editor_zoom_container")
             ) {
                 val totalLines = remember(textFieldValue.text) {
-                    maxOf(1, textFieldValue.text.count { it == '\n' } + 1)
+                    countLinesInText(textFieldValue.text)
                 }
 
                 Row(
@@ -307,63 +332,18 @@ fun JavaEditorCanvas(
                         .fillMaxSize()
                         .verticalScroll(verticalScrollState)
                 ) {
-                    // Line Numbers & Structural Symbol Gutter
-                    Column(
-                        modifier = Modifier
-                            .width(scaledGutterWidthDp)
-                            .background(DarkGrayGutter)
-                            .padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        for (lineNum in 1..totalLines) {
-                            val isCurrentLine = lineNum == currentLine
-                            val symbolKind = lineSymbolMap[lineNum]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(scaledLineRowHeightDp)
-                                    .background(
-                                        if (isCurrentLine) FlatPurpleSurface.copy(alpha = 0.65f)
-                                        else DarkGrayGutter
-                                    )
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (symbolKind != null) {
-                                    val (symTag, symColor) = when (symbolKind) {
-                                        CodeSymbol.Kind.CLASS, CodeSymbol.Kind.INTERFACE -> "C" to FlatPurple
-                                        CodeSymbol.Kind.METHOD -> "M" to FlatBlue
-                                        else -> "F" to FlatGreen
-                                    }
-                                    Text(
-                                        text = symTag,
-                                        style = TextStyle(
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = scaledGutterTagSp,
-                                            lineHeight = scaledLineHeightSp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = symColor
-                                        )
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-
-                                Text(
-                                    text = lineNum.toString(),
-                                    style = TextStyle(
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = scaledGutterFontSp,
-                                        lineHeight = scaledLineHeightSp,
-                                        fontWeight = if (isCurrentLine) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isCurrentLine) FlatPurple else TextLowContrast,
-                                        textAlign = TextAlign.End
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    // Viewport-Virtualized Single-Canvas Gutter (O(visible lines) rendering, 1 LayoutNode)
+                    VirtualizedEditorGutter(
+                        totalLines = totalLines,
+                        currentLine = currentLine,
+                        lineSymbolMap = lineSymbolMap,
+                        verticalScrollState = verticalScrollState,
+                        viewportHeightPx = viewportHeightPx,
+                        gutterWidthDp = scaledGutterWidthDp,
+                        lineRowHeightDp = scaledLineRowHeightDp,
+                        gutterFontSp = scaledGutterFontSp,
+                        gutterTagSp = scaledGutterTagSp
+                    )
 
                     VerticalDivider(thickness = 1.dp, color = DarkGrayBorder)
 
@@ -381,9 +361,10 @@ fun JavaEditorCanvas(
                                 val newText = updated.text
                                 val oldText = textFieldValue.text
                                 val oldSel = textFieldValue.selection
-                                if (newText.length > oldText.length) {
-                                    val cursorPos = updated.selection.start.coerceIn(1, newText.length)
-                                    val typedChar = newText[cursorPos - 1]
+                                val newCursorPos = updated.selection.start.coerceIn(0, newText.length)
+
+                                if (newText.length > oldText.length && newCursorPos > 0) {
+                                    val typedChar = newText[newCursorPos - 1]
                                     if (editorCtrlActive) {
                                         editorCtrlActive = false
                                         onInsertSnippetOrSymbol("Ctrl+$typedChar")
@@ -393,33 +374,32 @@ fun JavaEditorCanvas(
                                         onInsertSnippetOrSymbol("Alt+$typedChar")
                                         return@BasicTextField
                                     }
+
+                                    if (typedChar == '\n' || typedChar == '}') {
+                                        val adjusted = liveFormatter.applySmartTypingAdjustments(
+                                            oldText,
+                                            oldSel.start,
+                                            oldSel.end,
+                                            newText,
+                                            newCursorPos,
+                                            activeFilePath
+                                        )
+                                        if (adjusted.transformed) {
+                                            val transformedValue = TextFieldValue(
+                                                text = adjusted.text,
+                                                selection = TextRange(adjusted.cursorIndex.coerceIn(0, adjusted.text.length))
+                                            )
+                                            textFieldValue = transformedValue
+                                            onCodeAndCursorChange(transformedValue.text, transformedValue.selection.start)
+                                            return@BasicTextField
+                                        }
+                                    }
                                 }
-                                val adjusted = liveFormatter.applySmartTypingAdjustments(
-                                    oldText,
-                                    oldSel.start,
-                                    oldSel.end,
-                                    newText,
-                                    updated.selection.start,
-                                    activeFilePath
-                                )
-                                if (adjusted.transformed) {
-                                    val transformedValue = TextFieldValue(
-                                        text = adjusted.text,
-                                        selection = TextRange(adjusted.cursorIndex.coerceIn(0, adjusted.text.length))
-                                    )
-                                    textFieldValue = transformedValue
-                                    onCodeAndCursorChange(transformedValue.text, transformedValue.selection.start)
-                                } else {
-                                    textFieldValue = updated
-                                    onCodeAndCursorChange(updated.text, updated.selection.start)
-                                }
+
+                                textFieldValue = updated
+                                onCodeAndCursorChange(newText, newCursorPos)
                             },
-                            textStyle = TextStyle(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = scaledCodeFontSp,
-                                lineHeight = scaledLineHeightSp,
-                                color = TextHighContrast
-                            ),
+                            textStyle = editorTextStyle,
                             onTextLayout = { layoutResult ->
                                 textLayoutResult = layoutResult
                             },
@@ -479,8 +459,6 @@ fun JavaEditorCanvas(
                     val availableAboveDp = (clampedLineTopDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
                     val availableBelowDp = (viewportHeightDp - clampedLineBottomDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
 
-                    // Priority 1: If there is enough room above the active line, place above (clamped to min(maxDefinedHeightDp, availableAboveDp))
-                    // Priority 2: Otherwise, if there is room below the active line, place below (clamped to min(maxDefinedHeightDp, availableBelowDp))
                     val showAbove = availableAboveDp >= minUsablePopupHeightDp ||
                         (availableAboveDp > availableBelowDp && availableBelowDp < minUsablePopupHeightDp)
 
@@ -618,6 +596,129 @@ fun JavaEditorCanvas(
             onFormatCode = onFormatCode,
             onResetZoom = onResetZoom
         )
+    }
+}
+
+/**
+ * Single-node viewport-culled gutter renderer.
+ * Draws only the lines currently visible in the scroll viewport using native Canvas Paint,
+ * eliminating thousands of Compose Row/Text LayoutNodes when opening large files.
+ */
+@Composable
+private fun VirtualizedEditorGutter(
+    totalLines: Int,
+    currentLine: Int,
+    lineSymbolMap: Map<Int, CodeSymbol.Kind>,
+    verticalScrollState: ScrollState,
+    viewportHeightPx: Int,
+    gutterWidthDp: Dp,
+    lineRowHeightDp: Dp,
+    gutterFontSp: TextUnit,
+    gutterTagSp: TextUnit
+) {
+    val verticalPaddingDp = 12.dp
+    val totalHeightDp = verticalPaddingDp * 2 + lineRowHeightDp * totalLines
+
+    val activeHighlightColor = remember { FlatPurpleSurface.copy(alpha = 0.65f) }
+    val activeLineNumberArgb = remember { FlatPurple.toArgb() }
+    val inactiveLineNumberArgb = remember { TextLowContrast.toArgb() }
+    val classSymbolArgb = remember { FlatPurple.toArgb() }
+    val methodSymbolArgb = remember { FlatBlue.toArgb() }
+    val fieldSymbolArgb = remember { FlatGreen.toArgb() }
+
+    val lineNumberPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.MONOSPACE
+        }
+    }
+    val activeLineNumberPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+    }
+    val symbolTagPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.LEFT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+    }
+
+    Canvas(
+        modifier = Modifier
+            .width(gutterWidthDp)
+            .height(totalHeightDp)
+            .background(DarkGrayGutter)
+    ) {
+        val topPadPx = verticalPaddingDp.toPx()
+        val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
+        val horizPadPx = 6.dp.toPx()
+
+        val scrollY = verticalScrollState.value.toFloat()
+        val effectiveViewportPx = if (viewportHeightPx > 0) viewportHeightPx.toFloat() else 2400f
+
+        val firstVisibleLine = (((scrollY - topPadPx) / rowHeightPx).toInt() - 3).coerceIn(1, totalLines)
+        val lastVisibleLine = (((scrollY + effectiveViewportPx - topPadPx) / rowHeightPx).toInt() + 4).coerceIn(firstVisibleLine, totalLines)
+
+        val numFontPx = gutterFontSp.toPx()
+        val tagFontPx = gutterTagSp.toPx()
+
+        lineNumberPaint.textSize = numFontPx
+        lineNumberPaint.color = inactiveLineNumberArgb
+
+        activeLineNumberPaint.textSize = numFontPx
+        activeLineNumberPaint.color = activeLineNumberArgb
+
+        symbolTagPaint.textSize = tagFontPx
+
+        val numFontMetrics = lineNumberPaint.fontMetrics
+        val numBaselineOffset = (rowHeightPx - (numFontMetrics.descent - numFontMetrics.ascent)) / 2f - numFontMetrics.ascent
+
+        val tagFontMetrics = symbolTagPaint.fontMetrics
+        val tagBaselineOffset = (rowHeightPx - (tagFontMetrics.descent - tagFontMetrics.ascent)) / 2f - tagFontMetrics.ascent
+
+        val rightTextX = size.width - horizPadPx
+        val leftTagX = horizPadPx
+        val nativeCanvas = drawContext.canvas.nativeCanvas
+
+        for (lineNum in firstVisibleLine..lastVisibleLine) {
+            val rowTopY = topPadPx + (lineNum - 1) * rowHeightPx
+            val isCurrent = lineNum == currentLine
+
+            if (isCurrent) {
+                drawRect(
+                    color = activeHighlightColor,
+                    topLeft = Offset(0f, rowTopY),
+                    size = Size(size.width, rowHeightPx)
+                )
+            }
+
+            val symbolKind = lineSymbolMap[lineNum]
+            if (symbolKind != null) {
+                val symTag: String
+                val symArgb: Int
+                when (symbolKind) {
+                    CodeSymbol.Kind.CLASS, CodeSymbol.Kind.INTERFACE -> {
+                        symTag = "C"
+                        symArgb = classSymbolArgb
+                    }
+                    CodeSymbol.Kind.METHOD -> {
+                        symTag = "M"
+                        symArgb = methodSymbolArgb
+                    }
+                    else -> {
+                        symTag = "F"
+                        symArgb = fieldSymbolArgb
+                    }
+                }
+                symbolTagPaint.color = symArgb
+                nativeCanvas.drawText(symTag, leftTagX, rowTopY + tagBaselineOffset, symbolTagPaint)
+            }
+
+            val numPaint = if (isCurrent) activeLineNumberPaint else lineNumberPaint
+            nativeCanvas.drawText(lineNum.toString(), rightTextX, rowTopY + numBaselineOffset, numPaint)
+        }
     }
 }
 
@@ -1003,6 +1104,17 @@ private fun EmptyEditorState(
             }
         }
     }
+}
+
+private fun countLinesInText(text: String): Int {
+    if (text.isEmpty()) return 1
+    var lines = 1
+    for (i in 0 until text.length) {
+        if (text[i] == '\n') {
+            lines++
+        }
+    }
+    return lines
 }
 
 private fun computeLineAndColumn(text: String, cursorOffset: Int): Pair<Int, Int> {
