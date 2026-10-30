@@ -71,7 +71,7 @@ class JavaSyntaxVisualTransformation(
 
             if (pendingStyle != null &&
                 pendingStyle === style &&
-                canMergeAcrossGap(raw, pendingEnd, safeStart, style)
+                canMergeAcrossGap(raw, pendingEnd, safeStart)
             ) {
                 pendingEnd = safeEnd
             } else {
@@ -95,9 +95,9 @@ class JavaSyntaxVisualTransformation(
         return result
     }
 
-    private fun canMergeAcrossGap(raw: String, prevEnd: Int, nextStart: Int, style: SpanStyle): Boolean {
+    private fun canMergeAcrossGap(raw: String, prevEnd: Int, nextStart: Int): Boolean {
         if (prevEnd == nextStart) return true
-        if (nextStart < prevEnd || nextStart - prevEnd > 8 || style.fontStyle == FontStyle.Italic) {
+        if (nextStart < prevEnd || nextStart - prevEnd > 8) {
             return false
         }
         for (idx in prevEnd until nextStart) {
@@ -107,6 +107,8 @@ class JavaSyntaxVisualTransformation(
         }
         return true
     }
+
+    fun styleForToken(type: TokenType): SpanStyle? = mapTokenStyle(type)
 
     private fun mapTokenStyle(type: TokenType): SpanStyle? {
         return when (type) {
@@ -138,39 +140,17 @@ class JavaSyntaxVisualTransformation(
     companion object {
         private val EMPTY_TRANSFORMED_TEXT = TransformedText(AnnotatedString(""), OffsetMapping.Identity)
 
-        private val KEYWORD_STYLE = SpanStyle(
-            color = FlatPurpleBright,
-            fontWeight = FontWeight.SemiBold
-        )
-        private val ANNOTATION_STYLE = SpanStyle(
-            color = FlatPurple,
-            fontWeight = FontWeight.Medium
-        )
-        private val TYPE_IDENTIFIER_STYLE = SpanStyle(
-            color = FlatBlueBright,
-            fontWeight = FontWeight.Medium
-        )
-        private val METHOD_IDENTIFIER_STYLE = SpanStyle(
-            color = FlatBlue,
-            fontWeight = FontWeight.Normal
-        )
-        private val STRING_LITERAL_STYLE = SpanStyle(
-            color = FlatGreenBright
-        )
-        private val NUMBER_LITERAL_STYLE = SpanStyle(
-            color = FlatGreen,
-            fontWeight = FontWeight.Medium
-        )
-        private val COMMENT_STYLE = SpanStyle(
-            color = TextLowContrast,
-            fontStyle = FontStyle.Italic
-        )
-        private val BRACKET_DELIMITER_STYLE = SpanStyle(
-            color = FlatPurpleBright,
-            fontWeight = FontWeight.Medium
-        )
-        private val OPERATOR_PUNCTUATION_STYLE = SpanStyle(
-            color = TextMediumContrast
-        )
+        // Pure color-only SpanStyles (maps to Android ForegroundColorSpan instead of MetricAffectingSpan).
+        // Avoids breaking HarfBuzz/Minikin font runs during StaticLayout measurement and guarantees
+        // identical monospace character widths and line heights across all tokens.
+        private val KEYWORD_STYLE = SpanStyle(color = FlatPurpleBright)
+        private val ANNOTATION_STYLE = SpanStyle(color = FlatPurple)
+        private val TYPE_IDENTIFIER_STYLE = SpanStyle(color = FlatBlueBright)
+        private val METHOD_IDENTIFIER_STYLE = SpanStyle(color = FlatBlue)
+        private val STRING_LITERAL_STYLE = SpanStyle(color = FlatGreenBright)
+        private val NUMBER_LITERAL_STYLE = SpanStyle(color = FlatGreen)
+        private val COMMENT_STYLE = SpanStyle(color = TextLowContrast)
+        private val BRACKET_DELIMITER_STYLE = SpanStyle(color = FlatPurpleBright)
+        private val OPERATOR_PUNCTUATION_STYLE = SpanStyle(color = TextMediumContrast)
     }
 }

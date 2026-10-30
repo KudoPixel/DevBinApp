@@ -23,13 +23,8 @@ public final class JavaFastLexer {
             "transient", "try", "volatile", "while", "true", "false", "null", "var", "record", "sealed"
     ));
 
-    private static final Set<String> PRIMITIVE_AND_CORE_TYPES = new HashSet<>(Arrays.asList(
-            "boolean", "byte", "char", "double", "float", "int", "long", "short", "void",
-            "String", "Object", "Integer", "Long", "Double", "Float", "Boolean", "Character",
-            "Byte", "Short", "Void", "Class", "System", "Thread", "Runnable", "Exception",
-            "RuntimeException", "Throwable", "StringBuilder", "List", "ArrayList", "Map",
-            "HashMap", "Set", "HashSet", "Collections", "Arrays", "Optional",
-            "Activity", "Bundle", "Intent", "Context", "View", "Log", "File"
+    private static final Set<String> PRIMITIVE_TYPES = new HashSet<>(Arrays.asList(
+            "boolean", "byte", "char", "double", "float", "int", "long", "short", "void"
     ));
 
     public List<TokenSpan> tokenize(CharSequence source) {
@@ -38,7 +33,7 @@ public final class JavaFastLexer {
         }
 
         final int length = source.length();
-        final List<TokenSpan> tokens = new ArrayList<>(Math.max(16, length / 5));
+        final List<TokenSpan> tokens = new ArrayList<>(Math.max(16, length / 6));
         int i = 0;
 
         while (i < length) {
@@ -152,16 +147,27 @@ public final class JavaFastLexer {
                 while (i < length && Character.isJavaIdentifierPart(source.charAt(i))) {
                     i++;
                 }
-                String word = source.subSequence(start, i).toString();
                 TokenType tokenType;
-                if (JAVA_KEYWORDS.contains(word)) {
-                    tokenType = TokenType.KEYWORD;
-                } else if (PRIMITIVE_AND_CORE_TYPES.contains(word) || Character.isUpperCase(word.charAt(0))) {
+                if (Character.isUpperCase(c)) {
                     tokenType = TokenType.TYPE_IDENTIFIER;
-                } else if (isFollowedByOpenParen(source, i, length)) {
-                    tokenType = TokenType.METHOD_IDENTIFIER;
                 } else {
-                    tokenType = TokenType.IDENTIFIER;
+                    int wordLen = i - start;
+                    if (wordLen >= 2 && wordLen <= 12 && c >= 'a' && c <= 'z') {
+                        String word = source.subSequence(start, i).toString();
+                        if (JAVA_KEYWORDS.contains(word)) {
+                            tokenType = TokenType.KEYWORD;
+                        } else if (PRIMITIVE_TYPES.contains(word)) {
+                            tokenType = TokenType.TYPE_IDENTIFIER;
+                        } else if (isFollowedByOpenParen(source, i, length)) {
+                            tokenType = TokenType.METHOD_IDENTIFIER;
+                        } else {
+                            tokenType = TokenType.IDENTIFIER;
+                        }
+                    } else if (isFollowedByOpenParen(source, i, length)) {
+                        tokenType = TokenType.METHOD_IDENTIFIER;
+                    } else {
+                        tokenType = TokenType.IDENTIFIER;
+                    }
                 }
                 tokens.add(new TokenSpan(start, i, tokenType));
                 continue;

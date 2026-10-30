@@ -1174,7 +1174,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val content = storageModule.readFile(node.path)
         tabManager.openOrSelectTab(node.path, node.name, node.extension, content)
-        if (node.extension.equals("java", ignoreCase = true) || node.path.endsWith(".java")) {
+        val isJavaFile = node.extension.equals("java", ignoreCase = true) || node.path.endsWith(".java")
+        if (isJavaFile && content.length <= 12_000) {
             completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
         }
         if (!node.path.startsWith("/")) {
@@ -1222,7 +1223,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val content = storageModule.readFile(node.path)
         tabManager.openOrSelectTab(node.path, node.name, node.extension, content)
-        completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
+        if (content.length <= 12_000) {
+            completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
+        }
         storageModule.setLastOpenFileRelativePath(node.path)
         isFileSheetVisible = false
         currentScreen = DevBinActiveScreen.WORKSPACE
@@ -1567,8 +1570,17 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val active = tabManager.activeTab
         val content = active?.content.orEmpty()
         val cursor = active?.cursorIndex ?: 0
+        val isLargeBuffer = content.length > 12_000 && !computeCompletions && !forceCompletions
 
-        val snapshot = codeAnalyzer.analyze(content)
+        val snapshot = if (isLargeBuffer) {
+            if (_uiState.value.activeTabId == tabManager.activeTabId) {
+                _uiState.value.analysisSnapshot
+            } else {
+                AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0)
+            }
+        } else {
+            codeAnalyzer.analyze(content)
+        }
         val cursorLine = countLinesUpTo(content, cursor)
         val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
 
@@ -1646,6 +1658,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             activeScreen = currentScreen,
             toolchainSettings = currentToolchainSettings
         )
+
+        if (isLargeBuffer && active != null) {
+            syncEditorTypingStateAsync(computeCompletions = false, forceCompletions = false)
+        }
     }
 
     fun openSettingsScreen() {

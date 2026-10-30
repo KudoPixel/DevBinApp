@@ -471,7 +471,7 @@ class ExampleRobolectricTest {
         sb.append("import android.widget.Button;\n\n")
         sb.append("public class LargeController {\n")
         sb.append("    private final List<String> items = new ArrayList<>();\n\n")
-        for (i in 1..250) {
+        for (i in 1..500) {
             sb.append("    public int computeValue").append(i).append("(int input) {\n")
             sb.append("        int local").append(i).append(" = input + ").append(i).append(";\n")
             sb.append("        if (local").append(i).append(" > 0) {\n")
@@ -488,7 +488,7 @@ class ExampleRobolectricTest {
 
         val largeSource = sb.toString()
         val lineCount = largeSource.count { it == '\n' } + 1
-        assertTrue("Expected > 1500 lines, got $lineCount", lineCount > 1500)
+        assertTrue("Expected > 3500 lines, got $lineCount", lineCount > 3500)
 
         // 1. Verify syntax visual transformation caches TransformedText reference on unchanged text
         val syntaxTransform = com.example.ui.modules.syntax.JavaSyntaxVisualTransformation()
@@ -497,14 +497,14 @@ class ExampleRobolectricTest {
         assertTrue(firstTransform === secondTransform)
         assertTrue(firstTransform.text.spanStyles.isNotEmpty())
 
-        // 2. Verify analyzer caches AnalysisSnapshot on unchanged text and extracts all 251 methods
+        // 2. Verify analyzer caches AnalysisSnapshot on unchanged text and extracts all 501 methods
         val analyzer = JavaCodeAnalyzer()
         val snap1 = analyzer.analyze(largeSource)
         val snap2 = analyzer.analyze(largeSource)
         assertTrue(snap1 === snap2)
         assertTrue(snap1.isStructurallyValid)
 
-        // 3. Verify completion at bottom of 1500+ line file resolves local variable & class methods quickly
+        // 3. Verify completion at bottom of 3500+ line file resolves local variable & class methods quickly
         val tailCursor = largeSource.indexOf("tailBuilder.app") + "tailBuilder.app".length
         val engine = JavaCompletionEngine()
         val candidates = engine.suggest(largeSource, tailCursor, snap1.symbols, false)
