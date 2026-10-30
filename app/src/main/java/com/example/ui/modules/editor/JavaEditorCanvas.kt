@@ -1,8 +1,10 @@
 package com.example.ui.modules.editor
 
+import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.LruCache
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -66,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +84,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -344,7 +349,26 @@ fun JavaEditorCanvas(
     }
 
     var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var codeViewportWidthPx by remember { mutableIntStateOf(0) }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val rootView = LocalView.current
+    var offWindowTapTicket by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(offWindowTapTicket) {
+        if (offWindowTapTicket <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        try {
+            editorFocusRequester.requestFocus()
+        } catch (_: Throwable) {
+        }
+        keyboardController?.show()
+        try {
+            val imm = rootView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(rootView, InputMethodManager.SHOW_IMPLICIT)
+        } catch (_: Throwable) {
+        }
+    }
 
     val lineIndex = remember(fullCodeText) {
         buildEditorLineIndex(fullCodeText)
@@ -479,15 +503,21 @@ fun JavaEditorCanvas(
                     // Windowed Viewport-Virtualized Code Area
                     val topSpacerLines = (windowStartLine - 1).coerceAtLeast(0)
                     val bottomSpacerLines = (totalLines - windowEndLine).coerceAtLeast(0)
-                    val estimatedContentWidthDp = remember(lineIndex.maxLineCharLength, scaledCodeFontDp) {
+                    val codeViewportWidthDp = with(density) { codeViewportWidthPx.toDp() }
+                    val estimatedContentWidthDp = remember(lineIndex.maxLineCharLength, scaledCodeFontDp, codeViewportWidthDp) {
                         val charWidthDp = scaledCodeFontDp * 0.62f
-                        (charWidthDp * (lineIndex.maxLineCharLength + 8)).coerceAtLeast(360.dp)
+                        maxOf(
+                            (charWidthDp * (lineIndex.maxLineCharLength + 8)).coerceAtLeast(360.dp),
+                            codeViewportWidthDp
+                        )
                     }
+                    val innerTextWidthDp = (estimatedContentWidthDp - 24.dp).coerceAtLeast(320.dp)
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .onSizeChanged { codeViewportWidthPx = it.width }
                             .horizontalScroll(horizontalScrollState)
                     ) {
                         // Layer 1: Single-node viewport-culled Canvas that draws the active-line highlight
@@ -507,13 +537,13 @@ fun JavaEditorCanvas(
                         // Layer 2: Virtual Top Spacer + Bounded 71-Line Active BasicTextField + Virtual Bottom Spacer
                         Column(
                             modifier = Modifier
-                                .defaultMinSize(minWidth = estimatedContentWidthDp)
+                                .width(estimatedContentWidthDp)
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
                         ) {
                             if (topSpacerLines > 0) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .width(innerTextWidthDp)
                                         .height(scaledLineRowHeightDp * topSpacerLines)
                                         .pointerInput(lineIndex, windowStartLine, scaledLineRowHeightDp, scaledCodeFontSp) {
                                             detectTapGestures { tapOffset ->
@@ -529,10 +559,7 @@ fun JavaEditorCanvas(
                                                 fullSelectionStart = newCursor
                                                 fullSelectionEnd = newCursor
                                                 onCodeAndCursorChange(fullCodeText, newCursor)
-                                                try {
-                                                    editorFocusRequester.requestFocus()
-                                                } catch (_: Throwable) {
-                                                }
+                                                offWindowTapTicket++
                                             }
                                         }
                                 )
@@ -614,7 +641,7 @@ fun JavaEditorCanvas(
                                 cursorBrush = SolidColor(FlatPurple),
                                 visualTransformation = syntaxTransformation,
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .width(innerTextWidthDp)
                                     .focusRequester(editorFocusRequester)
                                     .testTag("java_code_editor_input")
                             )
@@ -622,7 +649,7 @@ fun JavaEditorCanvas(
                             if (bottomSpacerLines > 0) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .width(innerTextWidthDp)
                                         .height(scaledLineRowHeightDp * bottomSpacerLines)
                                         .pointerInput(lineIndex, windowEndLine, totalLines, scaledLineRowHeightDp, scaledCodeFontSp) {
                                             detectTapGestures { tapOffset ->
@@ -638,10 +665,7 @@ fun JavaEditorCanvas(
                                                 fullSelectionStart = newCursor
                                                 fullSelectionEnd = newCursor
                                                 onCodeAndCursorChange(fullCodeText, newCursor)
-                                                try {
-                                                    editorFocusRequester.requestFocus()
-                                                } catch (_: Throwable) {
-                                                }
+                                                offWindowTapTicket++
                                             }
                                         }
                                 )
