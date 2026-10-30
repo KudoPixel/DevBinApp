@@ -34,6 +34,42 @@ object ZshManager {
     @Volatile
     var currentTerminalViewMode: Int = 0
 
+    private const val PREFS_NAME = "devbin_zsh_terminal_prefs"
+    private const val KEY_TERMINAL_TEXT_SIZE_PX = "terminal_text_size_px"
+    private const val MIN_TERMINAL_TEXT_SIZE_PX = 18
+    private const val MAX_TERMINAL_TEXT_SIZE_PX = 72
+
+    // Persistent terminal font/zoom size in px across Terminal screen open/close & app restarts
+    @Volatile
+    private var cachedTerminalTextSizePx: Int = -1
+
+    fun getSavedTerminalTextSizePx(context: Context): Int {
+        val cached = cachedTerminalTextSizePx
+        if (cached in MIN_TERMINAL_TEXT_SIZE_PX..MAX_TERMINAL_TEXT_SIZE_PX) {
+            return cached
+        }
+        val defaultPx = (13f * context.resources.displayMetrics.scaledDensity)
+            .toInt()
+            .coerceAtLeast(24)
+            .coerceIn(MIN_TERMINAL_TEXT_SIZE_PX, MAX_TERMINAL_TEXT_SIZE_PX)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stored = prefs.getInt(KEY_TERMINAL_TEXT_SIZE_PX, defaultPx)
+            .coerceIn(MIN_TERMINAL_TEXT_SIZE_PX, MAX_TERMINAL_TEXT_SIZE_PX)
+        cachedTerminalTextSizePx = stored
+        return stored
+    }
+
+    fun saveTerminalTextSizePx(context: Context, textSizePx: Int): Int {
+        val clamped = textSizePx.coerceIn(MIN_TERMINAL_TEXT_SIZE_PX, MAX_TERMINAL_TEXT_SIZE_PX)
+        cachedTerminalTextSizePx = clamped
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_TERMINAL_TEXT_SIZE_PX, clamped)
+            .apply()
+        return clamped
+    }
+
     // Callback invoked on the main thread when the `ide <path>` command requests opening a file in the IDE editor
     @Volatile
     var onIdeOpenFileRequest: ((String) -> Unit)? = null

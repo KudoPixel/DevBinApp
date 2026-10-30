@@ -510,4 +510,15 @@ class ExampleRobolectricTest {
         val candidates = engine.suggest(largeSource, tailCursor, snap1.symbols, false)
         assertTrue(candidates.any { it.label == "append" })
     }
+
+    @Test
+    fun `terminal pinch zoom scale persists across terminal screen close and reopen`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val initialSize = com.example.core.zsh.ZshManager.getSavedTerminalTextSizePx(context)
+        assertTrue(initialSize in 18..72)
+
+        val zoomedSize = com.example.core.zsh.ZshManager.saveTerminalTextSizePx(context, 42)
+        assertEquals(42, zoomedSize)
+        assertEquals(42, com.example.core.zsh.ZshManager.getSavedTerminalTextSizePx(context))
+    }
 }

@@ -171,8 +171,7 @@ fun ZshTerminalPageView(
         } else {
             AndroidView(
                 factory = { ctx ->
-                    val scaledDensity = ctx.resources.displayMetrics.scaledDensity
-                    var currentTextSizePx = (13f * scaledDensity).toInt().coerceAtLeast(24)
+                    var currentTextSizePx = ZshManager.getSavedTerminalTextSizePx(ctx)
                     var lastObservedTopRow = 0
 
                     val terminalView = TerminalView(ctx, null).apply {
@@ -183,7 +182,7 @@ fun ZshTerminalPageView(
                         isFocusable = true
                         isFocusableInTouchMode = true
                         keepScreenOn = true
-                        // Initialize TerminalRenderer before layout/attachSession to prevent NullPointerException in updateSize()
+                        // Initialize TerminalRenderer with saved zoom text size before layout/attachSession
                         setTextSize(currentTextSizePx)
                         setTypeface(Typeface.MONOSPACE)
                     }
@@ -233,7 +232,7 @@ fun ZshTerminalPageView(
                         override fun onScale(scale: Float): Float {
                             if (scale < 0.9f || scale > 1.1f) {
                                 val delta = if (scale > 1f) 2 else -2
-                                currentTextSizePx = (currentTextSizePx + delta).coerceIn(18, 72)
+                                currentTextSizePx = ZshManager.saveTerminalTextSizePx(ctx, currentTextSizePx + delta)
                                 terminalView.setTextSize(currentTextSizePx)
                                 return 1.0f
                             }
