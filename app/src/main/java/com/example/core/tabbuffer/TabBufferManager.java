@@ -32,13 +32,22 @@ public final class TabBufferManager {
     }
 
     public void openOrSelectTab(String id, String title, String extension, String initialContent) {
-        for (TabBufferItem existing : tabs) {
+        String safe = initialContent != null ? initialContent : "";
+        for (int i = 0; i < tabs.size(); i++) {
+            TabBufferItem existing = tabs.get(i);
             if (existing.getId().equals(id)) {
                 activeTabId = id;
+                if (!existing.isModified() && !existing.getContent().equals(safe)) {
+                    savedContents.put(id, safe);
+                    tabs.set(i, existing.withContentAndCursor(
+                            safe,
+                            Math.min(existing.getCursorIndex(), safe.length()),
+                            false
+                    ));
+                }
                 return;
             }
         }
-        String safe = initialContent != null ? initialContent : "";
         TabBufferItem created = new TabBufferItem(id, title, extension, safe, 0, false);
         tabs.add(created);
         undoStacks.put(id, new ArrayDeque<String>());

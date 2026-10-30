@@ -110,8 +110,225 @@ public final class PrivateProjectStorageModule {
     }
 
     public void setLastOpenFileRelativePath(String relativePath) {
-        this.lastOpenFileRelativePath = normalizeRelativePath(relativePath);
+        if (relativePath != null && relativePath.trim().startsWith("/")) {
+            File candidate = new File(relativePath.trim());
+            this.lastOpenFileRelativePath = toEditorTabPath(candidate);
+        } else {
+            this.lastOpenFileRelativePath = normalizeRelativePath(relativePath);
+        }
         saveActiveProjectMetadata();
+    }
+
+    /**
+     * Resolves a user-supplied terminal file path (supporting {@code ~}, {@code ~/...},
+     * {@code .}, {@code ..}, relative subdirectories/filenames, and absolute paths)
+     * against the given {@code currentWorkingDir} and {@code userHomeDir}.
+     */
+    public File resolveTerminalPathToFile(String rawPath, File currentWorkingDir, File userHomeDir) {
+        if (rawPath == null) {
+            return null;
+        }
+        String cleaned = rawPath.trim();
+        if (cleaned.length() >= 2
+                && ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
+                || (cleaned.startsWith("'") && cleaned.endsWith("'")))) {
+            cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
+        }
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        cleaned = cleaned.replace('\\', '/');
+
+        File effectiveHome = userHomeDir != null ? userHomeDir : new File(workspaceRoot.getParentFile(), "home");
+        File effectiveCwd = currentWorkingDir != null
+                ? currentWorkingDir
+                : (getActiveProjectRootDir() != null ? getActiveProjectRootDir() : effectiveHome);
+
+        File unresolved;
+        if (cleaned.equals("~")) {
+            unresolved = effectiveHome;
+        } else if (cleaned.startsWith("~/")) {
+            unresolved = new File(effectiveHome, cleaned.substring(2));
+        } else if (cleaned.startsWith("/")) {
+            unresolved = new File(cleaned);
+        } else {
+            unresolved = new File(effectiveCwd, cleaned);
+        }
+
+        try {
+            return unresolved.getCanonicalFile();
+        } catch (IOException e) {
+            return unresolved.toPath().normalize().toFile();
+        }
+    }
+
+    /**
+     * Converts a resolved {@link File} into the canonical editor tab ID:
+     * - If the file resides inside the active project root, returns its normalized relative path.
+     * - Otherwise returns its canonical absolute path starting with {@code /}.
+     */
+    public String toEditorTabPath(File file) {
+        if (file == null) {
+            return "";
+        }
+        File canonicalTarget;
+        try {
+            canonicalTarget = file.getCanonicalFile();
+        } catch (IOException e) {
+            canonicalTarget = file.toPath().normalize().toFile();
+        }
+        File projectRoot = getActiveProjectRootDir();
+        if (projectRoot != null && projectRoot.exists()) {
+            File canonicalProject;
+            try {
+                canonicalProject = projectRoot.getCanonicalFile();
+            } catch (IOException e) {
+                canonicalProject = projectRoot.toPath().normalize().toFile();
+            }
+            String projPrefix = canonicalProject.getAbsolutePath();
+            if (!projPrefix.endsWith("/")) {
+                projPrefix = projPrefix + "/";
+            }
+            String targetAbs = canonicalTarget.getAbsolutePath();
+            if (targetAbs.startsWith(projPrefix) && targetAbs.length() > projPrefix.length()) {
+                return normalizeRelativePath(targetAbs.substring(projPrefix.length()));
+            }
+        }
+        return canonicalTarget.getAbsolutePath();
+    }
+
+    /**
+     * Inspects extension, binary magic headers, NUL bytes, and control character ratio
+     * to determine whether {@code file} is a binary file that should not be opened in the text editor.
+     */
+    public static boolean isBinaryFile(File file) {
+        if (file == null || !file.exists() || !file.isFile()) {
+            return false;
+        }
+        String ext = extractExtension(file.getName());
+        if (isKnownBinaryExtension(ext)) {
+            return true;
+        }
+        long length = file.length();
+        if (length == 0L) {
+            return false;
+        }
+        byte[] sample = new byte[8192];
+        int bytesRead = 0;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            while (bytesRead < sample.length) {
+                int r = fis.read(sample, bytesRead, sample.length - bytesRead);
+                if (r == -1) {
+                    break;
+                }
+                bytesRead += r;
+            }
+        } catch (IOException e) {
+            return true;
+        }
+        if (bytesRead <= 0) {
+            return false;
+        }
+
+        // Check common binary magic numbers (ELF, Java class, DEX, ZIP/APK/JAR, GZIP, PNG, PDF)
+        if (bytesRead >= 4) {
+            int b0 = sample[0] & 0xFF;
+            int b1 = sample[1] & 0xFF;
+            int b2 = sample[2] & 0xFF;
+            int b3 = sample[3] & 0xFF;
+            // ELF: 0x7F 'E' 'L' 'F'
+            if (b0 == 0x7F && b1 == 'E' && b2 == 'L' && b3 == 'F') return true;
+            // Java class: 0xCA 0xFE 0xBA 0xBE
+            if (b0 == 0xCA && b1 == 0xFE && b2 == 0xBA && b3 == 0xBE) return true;
+            // Android DEX: 'd' 'e' 'x' '\n'
+            if (b0 == 'd' && b1 == 'e' && b2 == 'x' && b3 == '\n') return true;
+            // ZIP / JAR / APK: 'P' 'K' 0x03 0x04 or 'P' 'K' 0x05 0x06
+            if (b0 == 'P' && b1 == 'K' && ((b2 == 0x03 && b3 == 0x04) || (b2 == 0x05 && b3 == 0x06))) return true;
+            // PNG: 0x89 'P' 'N' 'G'
+            if (b0 == 0x89 && b1 == 'P' && b2 == 'N' && b3 == 'G') return true;
+            // PDF: '%' 'P' 'D' 'F'
+            if (b0 == '%' && b1 == 'P' && b2 == 'D' && b3 == 'F') return true;
+        }
+        if (bytesRead >= 2) {
+            int b0 = sample[0] & 0xFF;
+            int b1 = sample[1] & 0xFF;
+            // GZIP: 0x1F 0x8B
+            if (b0 == 0x1F && b1 == 0x8B) return true;
+        }
+
+        int suspiciousControlBytes = 0;
+        for (int i = 0; i < bytesRead; i++) {
+            int b = sample[i] & 0xFF;
+            if (b == 0x00) {
+                // NUL byte indicates binary payload
+                return true;
+            }
+            if ((b < 0x08) || (b >= 0x0E && b < 0x20 && b != 0x1B)) {
+                suspiciousControlBytes++;
+            }
+        }
+        return suspiciousControlBytes * 20 > bytesRead;
+    }
+
+    public static boolean isTextFile(File file) {
+        return file != null && file.exists() && file.isFile() && !isBinaryFile(file);
+    }
+
+    private static boolean isKnownBinaryExtension(String ext) {
+        if (ext == null || ext.isEmpty()) {
+            return false;
+        }
+        switch (ext.toLowerCase(Locale.US)) {
+            case "apk":
+            case "jar":
+            case "aar":
+            case "dex":
+            case "class":
+            case "so":
+            case "o":
+            case "a":
+            case "elf":
+            case "bin":
+            case "dat":
+            case "png":
+            case "jpg":
+            case "jpeg":
+            case "webp":
+            case "gif":
+            case "bmp":
+            case "ico":
+            case "pdf":
+            case "zip":
+            case "tar":
+            case "gz":
+            case "tgz":
+            case "bz2":
+            case "xz":
+            case "7z":
+            case "rar":
+            case "ttf":
+            case "otf":
+            case "woff":
+            case "woff2":
+            case "mp3":
+            case "mp4":
+            case "wav":
+            case "ogg":
+            case "webm":
+            case "der":
+            case "pk8":
+            case "keystore":
+            case "jks":
+            case "bks":
+            case "db":
+            case "sqlite":
+            case "sqlite3":
+            case "prof":
+            case "profm":
+                return true;
+            default:
+                return false;
+        }
     }
 
     public List<VfsNode> listDirectChildren(String relativeDirPath, String searchQuery) {
@@ -179,10 +396,33 @@ public final class PrivateProjectStorageModule {
         return nodes;
     }
 
-    public VfsNode getNode(String relativePath) {
+    public VfsNode getNode(String relativeOrAbsolutePath) {
+        if (relativeOrAbsolutePath == null || relativeOrAbsolutePath.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = relativeOrAbsolutePath.trim().replace('\\', '/');
+        if (trimmed.startsWith("/")) {
+            File candidate = new File(trimmed);
+            if (!candidate.exists()) return null;
+            String tabPath = toEditorTabPath(candidate);
+            if (!tabPath.startsWith("/")) {
+                return getNode(tabPath);
+            }
+            String name = candidate.getName();
+            String parent = candidate.getParent() != null ? candidate.getParent() : "";
+            return new VfsNode(
+                    tabPath,
+                    parent,
+                    name,
+                    candidate.isDirectory() ? VfsNodeType.DIRECTORY : VfsNodeType.FILE,
+                    candidate.isDirectory() ? "" : extractExtension(name),
+                    computeDepth(tabPath),
+                    candidate.isDirectory() ? 0 : (int) Math.min(Integer.MAX_VALUE, candidate.length())
+            );
+        }
         File projectRoot = getActiveProjectRootDir();
         if (projectRoot == null) return null;
-        String norm = normalizeRelativePath(relativePath);
+        String norm = normalizeRelativePath(trimmed);
         if (norm.isEmpty()) return null;
         File file = new File(projectRoot, norm);
         if (!file.exists()) return null;
@@ -199,19 +439,45 @@ public final class PrivateProjectStorageModule {
         );
     }
 
-    public String readFile(String relativePath) {
+    public String readFile(String relativeOrAbsolutePath) {
+        if (relativeOrAbsolutePath == null || relativeOrAbsolutePath.trim().isEmpty()) {
+            return "";
+        }
+        String trimmed = relativeOrAbsolutePath.trim().replace('\\', '/');
+        if (trimmed.startsWith("/")) {
+            File file = new File(trimmed);
+            if (!file.exists() || !file.isFile()) return "";
+            return readFileToString(file);
+        }
         File projectRoot = getActiveProjectRootDir();
         if (projectRoot == null) return "";
-        String norm = normalizeRelativePath(relativePath);
+        String norm = normalizeRelativePath(trimmed);
         File file = new File(projectRoot, norm);
         if (!file.exists() || !file.isFile()) return "";
         return readFileToString(file);
     }
 
-    public VfsNode writeFile(String relativePath, String content) {
+    public VfsNode writeFile(String relativeOrAbsolutePath, String content) {
+        if (relativeOrAbsolutePath == null || relativeOrAbsolutePath.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = relativeOrAbsolutePath.trim().replace('\\', '/');
+        if (trimmed.startsWith("/")) {
+            File file = new File(trimmed);
+            String tabPath = toEditorTabPath(file);
+            if (!tabPath.startsWith("/")) {
+                return writeFile(tabPath, content);
+            }
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            writeStringToFile(file, content != null ? content : "");
+            return getNode(tabPath);
+        }
         File projectRoot = getActiveProjectRootDir();
         if (projectRoot == null) return null;
-        String norm = normalizeRelativePath(relativePath);
+        String norm = normalizeRelativePath(trimmed);
         if (norm.isEmpty()) return null;
         File file = new File(projectRoot, norm);
         File parent = file.getParentFile();

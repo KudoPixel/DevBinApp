@@ -373,4 +373,92 @@ class ExampleRobolectricTest {
         assertTrue(verifierResult.isVerifiedUsingV2Scheme)
         assertTrue(verifierResult.isVerifiedUsingV3Scheme)
     }
+
+    @Test
+    fun `ide terminal command resolves relative parent tilde and absolute paths and rejects binary files`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val storage = PrivateProjectStorageModule(app.filesDir)
+        val template = AndroidJavaProjectTemplateModule()
+        val blueprint = ProjectTemplateBlueprint("IdeCmdProject", "com.devbin.idecmd")
+        val entries = template.generateProjectEntries(blueprint)
+        val mainRel = template.getMainActivityPath(blueprint)
+        val projectRoot = storage.initializeAndActivateProject(blueprint, entries, mainRel)
+
+        val homeDir = com.example.core.zsh.ZshManager.getUserHomeDir(app.filesDir)
+        com.example.core.zsh.ZshManager.ensureUserHomeConfigured(app.filesDir)
+
+        // Verify `ide` wrapper executable exists in tools/zsh/bin/ide
+        val ideBin = File(com.example.core.zsh.ZshManager.getZshRootDir(app.filesDir), "bin/ide")
+        assertTrue(ideBin.exists() && ideBin.canExecute())
+
+        // Create text and binary test files in ~ and project folders
+        val homeScript = File(homeDir, "hello_zsh.sh").apply {
+            writeText("#!/bin/sh\necho 'Hello from home'\n")
+        }
+        val fakeBinaryWithNulls = File(homeDir, "payload.unknown").apply {
+            writeBytes(byteArrayOf(0x48, 0x65, 0x00, 0x6C, 0x6F))
+        }
+        val fakeClassBinary = File(projectRoot, "app/build/Fake.class").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte(), 0x00, 0x00, 0x00, 0x3D))
+        }
+
+        val mainFile = File(projectRoot, mainRel)
+        assertTrue(PrivateProjectStorageModule.isTextFile(mainFile))
+        assertTrue(PrivateProjectStorageModule.isTextFile(homeScript))
+        assertTrue(PrivateProjectStorageModule.isBinaryFile(fakeBinaryWithNulls))
+        assertTrue(PrivateProjectStorageModule.isBinaryFile(fakeClassBinary))
+
+        // Test path resolutions: direct filename in cwd, subdirectory, ../ parent traversal, ~/ tilde, and absolute path
+        val javaPkgDir = mainFile.parentFile!!
+        assertEquals(
+            mainFile.canonicalFile,
+            storage.resolveTerminalPathToFile("MainActivity.java", javaPkgDir, homeDir)
+        )
+        assertEquals(
+            File(projectRoot, "app/build.gradle").canonicalFile,
+            storage.resolveTerminalPathToFile("../../../../../../build.gradle", javaPkgDir, homeDir)
+        )
+        assertEquals(
+            File(projectRoot, "settings.gradle").canonicalFile,
+            storage.resolveTerminalPathToFile("../settings.gradle", File(projectRoot, "app"), homeDir)
+        )
+        assertEquals(
+            homeScript.canonicalFile,
+            storage.resolveTerminalPathToFile("~/hello_zsh.sh", javaPkgDir, homeDir)
+        )
+        assertEquals(
+            homeDir.canonicalFile,
+            storage.resolveTerminalPathToFile("~", javaPkgDir, homeDir)
+        )
+        assertEquals(
+            mainFile.canonicalFile,
+            storage.resolveTerminalPathToFile(mainFile.absolutePath, homeDir, homeDir)
+        )
+
+        // Test ViewModel opening text files vs rejecting binary files and directories
+        val viewModel = com.example.ui.state.DevBinIdeViewModel(app)
+        viewModel.setFileManagerOpen(true, page = 1)
+
+        // 1. Reject directory (~)
+        assertFalse(viewModel.openFileFromTerminalCommand("~", javaPkgDir))
+
+        // 2. Reject binary file with NUL bytes
+        assertFalse(viewModel.openFileFromTerminalCommand("~/payload.unknown", javaPkgDir))
+        assertFalse(viewModel.uiState.value.openTabs.any { it.title == "payload.unknown" })
+
+        // 3. Reject .class binary file
+        assertFalse(viewModel.openFileFromTerminalCommand("app/build/Fake.class", projectRoot))
+        assertFalse(viewModel.uiState.value.openTabs.any { it.title == "Fake.class" })
+
+        // 4. Open relative parent path (../../../../../../build.gradle from package dir) -> opens app/build.gradle in editor tab
+        assertTrue(viewModel.openFileFromTerminalCommand("../../../../../../build.gradle", javaPkgDir))
+        assertEquals("app/build.gradle", viewModel.uiState.value.activeTabId)
+        assertFalse(viewModel.uiState.value.isFileManagerOpen)
+
+        // 5. Open ~/hello_zsh.sh from ~ path -> opens in editor tab and can read content
+        assertTrue(viewModel.openFileFromTerminalCommand("~/hello_zsh.sh", javaPkgDir))
+        assertEquals("hello_zsh.sh", viewModel.uiState.value.activeFileName)
+        assertTrue(viewModel.uiState.value.activeCodeContent.contains("Hello from home"))
+    }
 }

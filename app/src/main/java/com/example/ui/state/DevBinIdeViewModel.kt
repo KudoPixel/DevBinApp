@@ -150,6 +150,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private var currentScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE
     private var currentToolchainSettings: ToolchainSettingsManager.ToolchainSettings =
         ToolchainSettingsManager.getInstance().load(application.filesDir)
+    private var interactiveShellCwd: File? = null
 
     private val _uiState = MutableStateFlow(DevBinWorkspaceUiState())
     val uiState: StateFlow<DevBinWorkspaceUiState> = _uiState.asStateFlow()
@@ -176,11 +177,16 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         syncState(computeCompletions = false, forceCompletions = false)
         warmUpCompletionIndexAsync()
 
-        // Automatic background OpenJDK 25.0.5 ARM64, curl, and git download and setup on first launch without requiring button click
         val openJdkManager = OpenJdk25ToolchainManager.getInstance()
         val filesDir = application.filesDir
         RuntimeTempManager.initAppDirs(filesDir, application.cacheDir)
         File(filesDir, "home").mkdirs()
+        ZshManager.ensureUserHomeConfigured(filesDir)
+        ZshManager.onIdeOpenFileRequest = { requestedPath ->
+            viewModelScope.launch(Dispatchers.Main) {
+                openFileFromTerminalCommand(requestedPath)
+            }
+        }
         if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isArm64Architecture()) {
             installOpenJdk25Toolchain(openSheet = false)
         }
@@ -796,7 +802,27 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val appContext = getApplication<Application>()
         val filesDir = appContext.filesDir
         val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
-        val currentCwd = storageModule.activeProjectRootDir ?: filesDir
+        val userHomeDir = ZshManager.getUserHomeDir(filesDir)
+        val currentCwd = interactiveShellCwd?.takeIf { it.exists() && it.isDirectory }
+            ?: storageModule.activeProjectRootDir
+            ?: userHomeDir
+
+        if (trimmed == "ide" || trimmed.startsWith("ide ")) {
+            val cmdEntry = TerminalLogEntry(TerminalLogEntry.LineKind.COMMAND, "$ " + trimmed)
+            buildLogs = buildLogs + cmdEntry
+            buildTranscript = if (buildTranscript.isEmpty()) cmdEntry.text else (buildTranscript + "\n" + cmdEntry.text)
+            val arg = trimmed.removePrefix("ide").trim()
+            if (arg.isEmpty()) {
+                val usageEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Usage: ide <path/to/file>")
+                buildLogs = buildLogs + usageEntry
+                buildTranscript = buildTranscript + "\n" + usageEntry.text
+                transientBanner = "Usage: ide <path/to/file>"
+                syncState(computeCompletions = false, forceCompletions = false)
+                return
+            }
+            openFileFromTerminalCommand(arg, currentCwd)
+            return
+        }
 
         if (trimmed == "devbin-openjdk25 --validate-all" || trimmed == "validate-openjdk25" || trimmed == "test-openjdk25") {
             runOpenJdk25ValidationSuite()
@@ -914,12 +940,12 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
-                if (trimmed.startsWith("cd ")) {
-                    val targetPath = trimmed.substring(3).trim()
-                    val newDir = if (targetPath.startsWith("/")) File(targetPath) else File(currentCwd, targetPath)
-                    val canonicalDir = newDir.canonicalFile
-                    val outEntry = if (canonicalDir.exists() && canonicalDir.isDirectory) {
-                        TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[cwd] " + canonicalDir.absolutePath)
+                if (trimmed == "cd" || trimmed.startsWith("cd ")) {
+                    val targetPath = if (trimmed == "cd") "~" else trimmed.substring(3).trim().ifEmpty { "~" }
+                    val resolvedDir = storageModule.resolveTerminalPathToFile(targetPath, currentCwd, userHomeDir)
+                    val outEntry = if (resolvedDir != null && resolvedDir.exists() && resolvedDir.isDirectory) {
+                        interactiveShellCwd = resolvedDir
+                        TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[cwd] " + resolvedDir.absolutePath)
                     } else {
                         TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "cd: no such file or directory: $targetPath")
                     }
@@ -1002,6 +1028,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.Main) {
                     buildLogs = buildLogs + exitEntry
                     buildTranscript = buildTranscript + "\n" + exitEntry.text
+                    ZshManager.pollAndDispatchIdeOpenRequests(filesDir)
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
             } catch (e: Exception) {
@@ -1087,6 +1114,86 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun openFileFromTerminalCommand(rawPath: String, baseCwd: File? = null): Boolean {
+        val filesDir = getApplication<Application>().filesDir
+        val userHomeDir = ZshManager.getUserHomeDir(filesDir)
+        val effectiveCwd = baseCwd
+            ?: interactiveShellCwd?.takeIf { it.exists() && it.isDirectory }
+            ?: storageModule.activeProjectRootDir
+            ?: userHomeDir
+
+        val resolvedFile = storageModule.resolveTerminalPathToFile(rawPath, effectiveCwd, userHomeDir)
+        if (resolvedFile == null || !resolvedFile.exists()) {
+            val msg = "ide: file not found: $rawPath"
+            val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, msg)
+            buildLogs = buildLogs + errEntry
+            buildTranscript = if (buildTranscript.isEmpty()) msg else (buildTranscript + "\n" + msg)
+            transientBanner = msg
+            syncState(computeCompletions = false, forceCompletions = false)
+            return false
+        }
+
+        if (resolvedFile.isDirectory) {
+            val msg = "ide: '$rawPath' is a directory (please specify a text file)"
+            val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, msg)
+            buildLogs = buildLogs + errEntry
+            buildTranscript = if (buildTranscript.isEmpty()) msg else (buildTranscript + "\n" + msg)
+            transientBanner = msg
+            syncState(computeCompletions = false, forceCompletions = false)
+            return false
+        }
+
+        if (!resolvedFile.isFile || !resolvedFile.canRead()) {
+            val msg = "ide: cannot read file: $rawPath"
+            val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, msg)
+            buildLogs = buildLogs + errEntry
+            buildTranscript = if (buildTranscript.isEmpty()) msg else (buildTranscript + "\n" + msg)
+            transientBanner = msg
+            syncState(computeCompletions = false, forceCompletions = false)
+            return false
+        }
+
+        if (PrivateProjectStorageModule.isBinaryFile(resolvedFile)) {
+            val msg = "ide: cannot open '${resolvedFile.name}' — binary file is not allowed in the text editor"
+            val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, msg)
+            buildLogs = buildLogs + errEntry
+            buildTranscript = if (buildTranscript.isEmpty()) msg else (buildTranscript + "\n" + msg)
+            transientBanner = msg
+            syncState(computeCompletions = false, forceCompletions = false)
+            return false
+        }
+
+        val tabPath = storageModule.toEditorTabPath(resolvedFile)
+        val node = storageModule.getNode(tabPath) ?: return false
+
+        val previousActive = tabManager.activeTab
+        if (previousActive != null && previousActive.isModified) {
+            storageModule.writeFile(previousActive.id, previousActive.content)
+            tabManager.markTabSaved(previousActive.id)
+        }
+
+        val content = storageModule.readFile(node.path)
+        tabManager.openOrSelectTab(node.path, node.name, node.extension, content)
+        if (node.extension.equals("java", ignoreCase = true) || node.path.endsWith(".java")) {
+            completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
+        }
+        if (!node.path.startsWith("/")) {
+            currentDirectoryPath = node.parentPath
+        }
+        storageModule.setLastOpenFileRelativePath(node.path)
+
+        val okMsg = "Opened in IDE editor: ${node.path}"
+        val okEntry = TerminalLogEntry(TerminalLogEntry.LineKind.SUCCESS, okMsg)
+        buildLogs = buildLogs + okEntry
+        buildTranscript = if (buildTranscript.isEmpty()) okMsg else (buildTranscript + "\n" + okMsg)
+
+        isFileSheetVisible = false
+        currentScreen = DevBinActiveScreen.WORKSPACE
+        transientBanner = "Opened ${node.name} in editor"
+        syncState(computeCompletions = false, forceCompletions = false)
+        return true
+    }
+
     fun openFileInTab(path: String) {
         val node = storageModule.getNode(path) ?: return
         if (node.isDirectory) {
@@ -1097,8 +1204,19 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             launchSystemInstaller(node.path)
             return
         }
+        val filesDir = getApplication<Application>().filesDir
+        val resolvedFile = storageModule.resolveTerminalPathToFile(
+            node.path,
+            storageModule.activeProjectRootDir,
+            ZshManager.getUserHomeDir(filesDir)
+        )
+        if (resolvedFile != null && PrivateProjectStorageModule.isBinaryFile(resolvedFile)) {
+            transientBanner = "Cannot open binary file '${node.name}' in text editor"
+            syncState(computeCompletions = false, forceCompletions = false)
+            return
+        }
         val previousActive = tabManager.activeTab
-        if (previousActive != null && previousActive.isModified && storageModule.hasActiveProject()) {
+        if (previousActive != null && previousActive.isModified) {
             storageModule.writeFile(previousActive.id, previousActive.content)
             tabManager.markTabSaved(previousActive.id)
         }
@@ -1107,6 +1225,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
         storageModule.setLastOpenFileRelativePath(node.path)
         isFileSheetVisible = false
+        currentScreen = DevBinActiveScreen.WORKSPACE
         transientBanner = null
         syncState(computeCompletions = false, forceCompletions = false)
     }

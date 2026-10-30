@@ -17,11 +17,14 @@ object ZshManager {
     private const val MARKER_VERSION = "v2.0"
     private const val CURL_MARKER_VERSION = "v2.0"
     private const val GIT_MARKER_VERSION = "v2.0"
-    private const val ENV_CONFIG_VERSION = "v8"
+    private const val ENV_CONFIG_VERSION = "v9"
     private const val MANAGED_BLOCK_START = "# >>> DEVBIN TOOLCHAIN ENV START >>>"
     private const val MANAGED_BLOCK_END = "# <<< DEVBIN TOOLCHAIN ENV END <<<"
+    private const val IDE_OPEN_QUEUE_FILE_NAME = "ide_open_request.queue"
+    private const val OSC_IDE_OPEN_PREFIX = "DEVBIN_IDE_OPEN:"
     private val curlInstallLock = Any()
     private val gitInstallLock = Any()
+    private val ideQueueLock = Any()
 
     // Genuine compiled ncurses terminfo binary for xterm-256color (ensures ZLE knows cub1=\b and el=\E[K for Backspace erasing)
     private const val XTERM_256COLOR_TERMINFO_BASE64 =
@@ -31,6 +34,13 @@ object ZshManager {
     @Volatile
     var currentTerminalViewMode: Int = 0
 
+    // Callback invoked on the main thread when the `ide <path>` command requests opening a file in the IDE editor
+    @Volatile
+    var onIdeOpenFileRequest: ((String) -> Unit)? = null
+
+    @Volatile
+    private var lastKnownFilesDir: File? = null
+
     // Persistent Zsh TerminalSession so closing/reopening the bottom sheet never resets the session
     @Volatile
     private var activeZshSession: TerminalSession? = null
@@ -38,15 +48,63 @@ object ZshManager {
     @Volatile
     private var activeSessionEnvVersion: String = ""
 
+    fun getIdeOpenQueueFile(filesDir: File): File {
+        val tempDir = RuntimeTempManager.ensureRuntimeTempDir(filesDir)
+        return File(tempDir, IDE_OPEN_QUEUE_FILE_NAME)
+    }
+
+    fun pollAndDispatchIdeOpenRequests(filesDir: File? = lastKnownFilesDir) {
+        val dir = filesDir ?: return
+        val listener = onIdeOpenFileRequest ?: return
+        val pendingPaths = mutableListOf<String>()
+        synchronized(ideQueueLock) {
+            val queueFile = getIdeOpenQueueFile(dir)
+            if (queueFile.exists() && queueFile.isFile && queueFile.length() > 0L) {
+                try {
+                    queueFile.readLines().forEach { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            pendingPaths.add(trimmed)
+                        }
+                    }
+                    queueFile.delete()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed reading IDE open queue: ${e.message}")
+                }
+            }
+        }
+        for (path in pendingPaths) {
+            listener.invoke(path)
+        }
+    }
+
     private class DelegatingSessionClient : TerminalSessionClient {
         @Volatile
         var activeDelegate: TerminalSessionClient? = null
 
         override fun onTextChanged(changedSession: TerminalSession) {
+            pollAndDispatchIdeOpenRequests()
             activeDelegate?.onTextChanged(changedSession)
         }
 
         override fun onTitleChanged(changedSession: TerminalSession) {
+            val title = changedSession.title
+            if (title != null && title.startsWith(OSC_IDE_OPEN_PREFIX)) {
+                val pathFromOsc = title.removePrefix(OSC_IDE_OPEN_PREFIX).trim()
+                val queueFilesDir = lastKnownFilesDir
+                if (queueFilesDir != null) {
+                    val queueFile = getIdeOpenQueueFile(queueFilesDir)
+                    if (queueFile.exists()) {
+                        pollAndDispatchIdeOpenRequests(queueFilesDir)
+                    } else if (pathFromOsc.isNotEmpty()) {
+                        onIdeOpenFileRequest?.invoke(pathFromOsc)
+                    }
+                } else if (pathFromOsc.isNotEmpty()) {
+                    onIdeOpenFileRequest?.invoke(pathFromOsc)
+                }
+            } else {
+                pollAndDispatchIdeOpenRequests()
+            }
             activeDelegate?.onTitleChanged(changedSession)
         }
 
@@ -404,6 +462,88 @@ fi
 exec "$aapt2Bin" "$@"
 """
         writeExecutableScript(aapt2Wrapper, aapt2Script)
+
+        // ide command wrapper: opens a text file in the main IDE editor tab from Zsh
+        val userHomePath = envMap["HOME"] ?: getUserHomeDir(filesDir).absolutePath
+        val ideQueuePath = getIdeOpenQueueFile(filesDir).absolutePath
+        val ideWrapper = File(zshBinDir, "ide")
+        val ideScript = """#!/system/bin/sh
+if [ ${'$'}# -eq 0 ]; then
+    echo "Usage: ide <path/to/file>" >&2
+    exit 1
+fi
+
+RAW_ARG="${'$'}1"
+HOME_DIR="${'$'}{HOME:-$userHomePath}"
+QUEUE_FILE="$ideQueuePath"
+
+case "${'$'}RAW_ARG" in
+    "~")
+        TARGET_CANDIDATE="${'$'}HOME_DIR"
+        ;;
+    "~/"*)
+        TARGET_CANDIDATE="${'$'}HOME_DIR/${'$'}{RAW_ARG#\~/}"
+        ;;
+    /*)
+        TARGET_CANDIDATE="${'$'}RAW_ARG"
+        ;;
+    *)
+        TARGET_CANDIDATE="${'$'}(pwd)/${'$'}RAW_ARG"
+        ;;
+esac
+
+if [ ! -e "${'$'}TARGET_CANDIDATE" ]; then
+    echo "ide: file not found: ${'$'}RAW_ARG" >&2
+    exit 1
+fi
+
+if [ -d "${'$'}TARGET_CANDIDATE" ]; then
+    echo "ide: '${'$'}RAW_ARG' is a directory (please specify a text file)" >&2
+    exit 1
+fi
+
+if [ ! -f "${'$'}TARGET_CANDIDATE" ]; then
+    echo "ide: '${'$'}RAW_ARG' is not a regular file" >&2
+    exit 1
+fi
+
+if [ ! -r "${'$'}TARGET_CANDIDATE" ]; then
+    echo "ide: permission denied reading '${'$'}RAW_ARG'" >&2
+    exit 1
+fi
+
+TARGET_PARENT_DIR="${'$'}(cd -P -- "${'$'}(dirname -- "${'$'}TARGET_CANDIDATE")" 2>/dev/null && pwd -P)"
+if [ -z "${'$'}TARGET_PARENT_DIR" ]; then
+    echo "ide: cannot resolve path: ${'$'}RAW_ARG" >&2
+    exit 1
+fi
+TARGET_BASE_NAME="${'$'}(basename -- "${'$'}TARGET_CANDIDATE")"
+RESOLVED_PATH="${'$'}TARGET_PARENT_DIR/${'$'}TARGET_BASE_NAME"
+
+LOWER_NAME="${'$'}(echo "${'$'}TARGET_BASE_NAME" | tr 'A-Z' 'a-z' 2>/dev/null)"
+case "${'$'}LOWER_NAME" in
+    *.apk|*.jar|*.aar|*.dex|*.class|*.so|*.o|*.a|*.elf|*.bin|*.dat|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.bmp|*.ico|*.pdf|*.zip|*.tar|*.gz|*.tgz|*.bz2|*.xz|*.7z|*.rar|*.ttf|*.otf|*.woff|*.woff2|*.mp3|*.mp4|*.wav|*.ogg|*.webm|*.der|*.pk8|*.keystore|*.jks|*.bks|*.db|*.sqlite|*.sqlite3|*.prof|*.profm)
+        echo "ide: cannot open '${'$'}RAW_ARG' — binary file is not allowed in the text editor" >&2
+        exit 1
+        ;;
+esac
+
+if [ -s "${'$'}RESOLVED_PATH" ]; then
+    RAW_COUNT="${'$'}(head -c 4096 "${'$'}RESOLVED_PATH" 2>/dev/null | wc -c 2>/dev/null | tr -d ' \t\r\n')"
+    CLEAN_COUNT="${'$'}(head -c 4096 "${'$'}RESOLVED_PATH" 2>/dev/null | tr -d '\000' 2>/dev/null | wc -c 2>/dev/null | tr -d ' \t\r\n')"
+    if [ -n "${'$'}RAW_COUNT" ] && [ -n "${'$'}CLEAN_COUNT" ] && [ "${'$'}RAW_COUNT" != "${'$'}CLEAN_COUNT" ]; then
+        echo "ide: cannot open '${'$'}RAW_ARG' — binary file detected" >&2
+        exit 1
+    fi
+fi
+
+mkdir -p "${'$'}(dirname -- "${'$'}QUEUE_FILE")" 2>/dev/null || true
+printf "%s\n" "${'$'}RESOLVED_PATH" >> "${'$'}QUEUE_FILE"
+printf "\033]0;DEVBIN_IDE_OPEN:%s\007" "${'$'}RESOLVED_PATH"
+echo "Opened in IDE editor: ${'$'}RESOLVED_PATH"
+exit 0
+"""
+        writeExecutableScript(ideWrapper, ideScript)
     }
 
     private fun writeExecutableScript(file: File, content: String) {
@@ -471,6 +611,7 @@ exec "$aapt2Bin" "$@"
     }
 
     fun ensureUserHomeConfigured(filesDir: File) {
+        lastKnownFilesDir = filesDir
         val userHomeDir = getUserHomeDir(filesDir)
         val zshRoot = getZshRootDir(filesDir)
 
@@ -496,10 +637,8 @@ exec "$aapt2Bin" "$@"
         val homePath = userHomeDir.absolutePath
         val zshRootPath = zshRoot.absolutePath
 
-        // Install executable wrappers directly into tools/zsh/bin/ so java, javac, gradle, sdkmanager, aapt2 always work
-        if (zshRoot.exists()) {
-            installToolchainBinWrappers(filesDir, envMap)
-        }
+        // Install executable wrappers directly into tools/zsh/bin/ so ide, java, javac, gradle, sdkmanager, aapt2 always work
+        installToolchainBinWrappers(filesDir, envMap)
 
         val zshProgramHome = RuntimeTempManager.ensureZshProgramHome(filesDir)
 
