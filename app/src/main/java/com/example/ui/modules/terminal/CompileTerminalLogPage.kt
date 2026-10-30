@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -163,10 +163,52 @@ fun CompileTerminalLogPage(
         }
     }
 
-    val showBuildLogsScrollToBottomButton =
-        terminalLogs.isNotEmpty() &&
-            listState.canScrollForward &&
-            distanceFromBottomPx > scrollButtonShowThresholdPx
+    val hasLogs = terminalLogs.isNotEmpty()
+    val showBuildLogsScrollToBottomButton by remember(listState, hasLogs, scrollButtonShowThresholdPx) {
+        derivedStateOf {
+            hasLogs &&
+                listState.canScrollForward &&
+                distanceFromBottomPx > scrollButtonShowThresholdPx
+        }
+    }
+
+    val baseLogTextStyle = MaterialTheme.typography.labelSmall
+    val commandLogStyle = remember(baseLogTextStyle) {
+        baseLogTextStyle.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = FlatPurple,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+    val stdoutLogStyle = remember(baseLogTextStyle) {
+        baseLogTextStyle.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = TextHighContrast,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Normal
+        )
+    }
+    val stderrLogStyle = remember(baseLogTextStyle) {
+        baseLogTextStyle.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = FlatRedError,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Normal
+        )
+    }
+    val successLogStyle = remember(baseLogTextStyle) {
+        baseLogTextStyle.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = FlatGreen,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 
     LaunchedEffect(terminalLogs.size, terminalLogs.lastOrNull()?.text) {
         if (terminalLogs.isNotEmpty() && shouldAutoScroll && !listState.isScrollInProgress) {
@@ -349,31 +391,23 @@ fun CompileTerminalLogPage(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    items(terminalLogs) { entry ->
-                        val textColor = when (entry.kind) {
-                            TerminalLogEntry.LineKind.COMMAND -> FlatPurple
-                            TerminalLogEntry.LineKind.STDOUT -> TextHighContrast
-                            TerminalLogEntry.LineKind.STDERR -> FlatRedError
-                            TerminalLogEntry.LineKind.SUCCESS -> FlatGreen
+                    itemsIndexed(
+                        items = terminalLogs,
+                        key = { index, _ -> index },
+                        contentType = { _, entry -> entry.kind }
+                    ) { _, entry ->
+                        val itemStyle = when (entry.kind) {
+                            TerminalLogEntry.LineKind.COMMAND -> commandLogStyle
+                            TerminalLogEntry.LineKind.STDOUT -> stdoutLogStyle
+                            TerminalLogEntry.LineKind.STDERR -> stderrLogStyle
+                            TerminalLogEntry.LineKind.SUCCESS -> successLogStyle
                         }
                         Text(
                             text = entry.text,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                color = textColor,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                fontWeight = if (entry.kind == TerminalLogEntry.LineKind.COMMAND ||
-                                    entry.kind == TerminalLogEntry.LineKind.SUCCESS
-                                ) {
-                                    FontWeight.SemiBold
-                                } else {
-                                    FontWeight.Normal
-                                }
-                            )
+                            style = itemStyle
                         )
                     }
-                    item(key = "terminal_logs_bottom_anchor") {
+                    item(key = "terminal_logs_bottom_anchor", contentType = "anchor") {
                         Spacer(modifier = Modifier.height(1.dp))
                     }
                 }

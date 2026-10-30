@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,12 +71,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +120,7 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TextHighContrast
 import com.example.ui.theme.TextLowContrast
 import com.example.ui.theme.TextMediumContrast
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -193,16 +198,21 @@ fun BottomFileManagerSheet(
     )
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val currentOnPageChanged by rememberUpdatedState(onPageChanged)
 
     LaunchedEffect(initialPage) {
         val target = initialPage.coerceIn(0, 2)
-        if (pagerState.currentPage != target) {
+        if (pagerState.settledPage != target && pagerState.targetPage != target) {
             pagerState.animateScrollToPage(target)
         }
     }
 
-    LaunchedEffect(pagerState.currentPage) {
-        onPageChanged(pagerState.currentPage)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settledPage ->
+                currentOnPageChanged(settledPage)
+            }
     }
 
     BackHandler {
@@ -372,105 +382,36 @@ fun BottomFileManagerSheet(
                             .background(TextLowContrast.copy(alpha = 0.65f))
                     )
 
-                    // Swipe Page Indicator Strip (Page 0: Files | Page 1: Terminal | Page 2: Dependencies)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .testTag("pager_tab_files"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (pagerState.currentPage == 0) FlatGreen else TextLowContrast)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Files",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (pagerState.currentPage == 0) TextHighContrast else TextMediumContrast,
-                                        fontWeight = if (pagerState.currentPage == 0) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .testTag("pager_tab_terminal"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (pagerState.currentPage == 1) FlatPurple else TextLowContrast)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Logs",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (pagerState.currentPage == 1) TextHighContrast else TextMediumContrast,
-                                        fontWeight = if (pagerState.currentPage == 1) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        coroutineScope.launch { pagerState.animateScrollToPage(2) }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .testTag("pager_tab_dependencies"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (pagerState.currentPage == 2) FlatBlue else TextLowContrast)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (enabledDependencyKeys.isNotEmpty()) {
-                                        "Dependencies (${enabledDependencyKeys.size})"
-                                    } else {
-                                        "Dependencies"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (pagerState.currentPage == 2) TextHighContrast else TextMediumContrast,
-                                        fontWeight = if (pagerState.currentPage == 2) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                )
+                    // Swipe Page Indicator Strip (Page 0: Files | Page 1: Logs | Page 2: Dependencies)
+                    SheetPageIndicatorStrip(
+                        pagerState = pagerState,
+                        enabledDependencyCount = enabledDependencyKeys.size,
+                        onSelectPage = { targetPage ->
+                            if (pagerState.targetPage != targetPage) {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(targetPage)
+                                }
                             }
                         }
+                    )
+                }
+
+                val onOpenCreateProjectModalCallback = remember { { showCreateProjectDialog = true } }
+                val onOpenCreateFileModalCallback = remember { { showCreateFileDialog = true } }
+                val onOpenApkFolderAndScrollCallback = remember(onOpenApkFolder, coroutineScope, pagerState) {
+                    {
+                        onOpenApkFolder()
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(0)
+                        }
+                        Unit
                     }
                 }
 
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 2,
+                    key = { pageIndex -> pageIndex },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -491,9 +432,9 @@ fun BottomFileManagerSheet(
                                 onNavigateUpDirectory = onNavigateUpDirectory,
                                 onSelectFile = onSelectFile,
                                 onInstallApk = onInstallApk,
-                                onOpenCreateProjectModal = { showCreateProjectDialog = true },
+                                onOpenCreateProjectModal = onOpenCreateProjectModalCallback,
                                 onCloseProject = onCloseProject,
-                                onOpenCreateFileModal = { showCreateFileDialog = true },
+                                onOpenCreateFileModal = onOpenCreateFileModalCallback,
                                 onDeleteFile = onDeleteFile,
                                 onDismiss = onDismiss
                             )
@@ -514,12 +455,7 @@ fun BottomFileManagerSheet(
                                 isAapt2Installed = isAapt2Installed,
                                 isAapt2Installing = isAapt2Installing,
                                 isSmokeTestRunning = isSmokeTestRunning,
-                                onOpenApkFolder = {
-                                    onOpenApkFolder()
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(0)
-                                    }
-                                },
+                                onOpenApkFolder = onOpenApkFolderAndScrollCallback,
                                 onRunCommand = onRunCommand,
                                 onInstallOpenJdk25 = onInstallOpenJdk25,
                                 onValidateOpenJdk25 = onValidateOpenJdk25,
@@ -763,6 +699,112 @@ fun BottomFileManagerSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private val TabPillShape = RoundedCornerShape(12.dp)
+
+@Composable
+private fun SheetPageIndicatorStrip(
+    pagerState: PagerState,
+    enabledDependencyCount: Int,
+    onSelectPage: (Int) -> Unit
+) {
+    val activePage by remember(pagerState) {
+        derivedStateOf { pagerState.targetPage }
+    }
+    val baseLabelSmall = MaterialTheme.typography.labelSmall
+    val selectedTabTextStyle = remember(baseLabelSmall) {
+        baseLabelSmall.copy(
+            color = TextHighContrast,
+            fontWeight = FontWeight.Bold
+        )
+    }
+    val unselectedTabTextStyle = remember(baseLabelSmall) {
+        baseLabelSmall.copy(
+            color = TextMediumContrast,
+            fontWeight = FontWeight.Normal
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(TabPillShape)
+                    .clickable { onSelectPage(0) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("pager_tab_files"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (activePage == 0) FlatGreen else TextLowContrast)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Files",
+                    style = if (activePage == 0) selectedTabTextStyle else unselectedTabTextStyle
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(TabPillShape)
+                    .clickable { onSelectPage(1) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("pager_tab_terminal"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (activePage == 1) FlatPurple else TextLowContrast)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Logs",
+                    style = if (activePage == 1) selectedTabTextStyle else unselectedTabTextStyle
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(TabPillShape)
+                    .clickable { onSelectPage(2) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("pager_tab_dependencies"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (activePage == 2) FlatBlue else TextLowContrast)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (enabledDependencyCount > 0) {
+                        "Dependencies ($enabledDependencyCount)"
+                    } else {
+                        "Dependencies"
+                    },
+                    style = if (activePage == 2) selectedTabTextStyle else unselectedTabTextStyle
+                )
             }
         }
     }
@@ -1325,7 +1367,7 @@ private fun FolderNavigatorPage(
                     .testTag("file_tree_list")
             ) {
                 if (currentDirectoryPath.isNotEmpty() && searchQuery.isBlank()) {
-                    item(key = "__parent_up__") {
+                    item(key = "__parent_up__", contentType = "parent_up") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1357,14 +1399,19 @@ private fun FolderNavigatorPage(
                     }
                 }
 
-                items(directoryNodes, key = { it.path }) { node ->
+                val showRelativePath = searchQuery.isNotBlank()
+                items(
+                    items = directoryNodes,
+                    key = { it.path },
+                    contentType = { if (it.isDirectory) "dir_row" else "file_row" }
+                ) { node ->
                     val isActiveFile = !node.isDirectory && node.path == activeFilePath
                     val isApkFile = !node.isDirectory && node.extension.equals("apk", ignoreCase = true)
                     FolderItemRow(
                         node = node,
                         isActiveFile = isActiveFile,
                         isApkFile = isApkFile,
-                        showRelativePath = searchQuery.isNotBlank(),
+                        showRelativePath = showRelativePath,
                         onClick = {
                             if (node.isDirectory) {
                                 onEnterDirectory(node.path)

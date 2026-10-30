@@ -1,9 +1,13 @@
 package com.example.core.vfs;
 
+import androidx.compose.runtime.Immutable;
+import java.util.Objects;
+
 /**
  * Immutable representation of a file or folder entry in the project tree.
  * Responsibility: Carry path, hierarchy depth, extension, and metadata without UI state.
  */
+@Immutable
 public final class VfsNode {
     private final String path;
     private final String parentPath;
@@ -61,5 +65,24 @@ public final class VfsNode {
 
     public boolean isDirectory() {
         return type == VfsNodeType.DIRECTORY;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof VfsNode)) return false;
+        VfsNode that = (VfsNode) o;
+        return depth == that.depth
+                && sizeBytes == that.sizeBytes
+                && Objects.equals(path, that.path)
+                && Objects.equals(parentPath, that.parentPath)
+                && Objects.equals(name, that.name)
+                && type == that.type
+                && Objects.equals(extension, that.extension);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(path, parentPath, name, type, extension, depth, sizeBytes);
     }
 }

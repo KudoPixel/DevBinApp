@@ -415,7 +415,11 @@ fun DependencyManagerPage(
                 .weight(1f)
                 .testTag("dependency_catalog_list")
         ) {
-            items(availableDependencies, key = { it.moduleKey }) { item ->
+            items(
+                items = availableDependencies,
+                key = { it.moduleKey },
+                contentType = { "dependency_item" }
+            ) { item ->
                 val isChecked = enabledModuleKeys.contains(item.moduleKey)
                 DependencyItemRow(
                     item = item,
@@ -427,13 +431,53 @@ fun DependencyManagerPage(
     }
 }
 
+private val CheckedRowBackground = FlatGreenSurface.copy(alpha = 0.28f)
+private val DependencyRowDividerColor = DarkGrayBorder.copy(alpha = 0.55f)
+private val BadgeCornerShape = RoundedCornerShape(4.dp)
+
 @Composable
 private fun DependencyItemRow(
     item: DependencyArtifactItem,
     isChecked: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    val rowBg = if (isChecked) FlatGreenSurface.copy(alpha = 0.28f) else DarkGraySurface
+    val rowBg = if (isChecked) CheckedRowBackground else DarkGraySurface
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val labelSmall = MaterialTheme.typography.labelSmall
+
+    val titleStyle = remember(bodyMedium, isChecked) {
+        bodyMedium.copy(
+            color = if (isChecked) FlatGreen else TextHighContrast,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+    val versionStyle = remember(labelSmall) {
+        labelSmall.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = FlatPurple,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+    val categoryStyle = remember(labelSmall) {
+        labelSmall.copy(
+            color = FlatBlue,
+            fontSize = 10.sp
+        )
+    }
+    val descriptionStyle = remember(labelSmall) {
+        labelSmall.copy(
+            color = TextMediumContrast,
+            fontSize = 11.sp
+        )
+    }
+    val gradleStatementStyle = remember(labelSmall, isChecked) {
+        labelSmall.copy(
+            fontFamily = JetBrainsMonoFamily,
+            color = if (isChecked) FlatGreen else TextLowContrast,
+            fontSize = 10.5.sp
+        )
+    }
 
     Row(
         modifier = Modifier
@@ -446,7 +490,7 @@ private fun DependencyItemRow(
     ) {
         Checkbox(
             checked = isChecked,
-            onCheckedChange = { checked -> onToggle(checked) },
+            onCheckedChange = onToggle,
             colors = CheckboxDefaults.colors(
                 checkedColor = FlatGreen,
                 uncheckedColor = TextMediumContrast,
@@ -464,43 +508,32 @@ private fun DependencyItemRow(
             ) {
                 Text(
                     text = item.displayName,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = if (isChecked) FlatGreen else TextHighContrast,
-                        fontWeight = FontWeight.SemiBold
-                    ),
+                    style = titleStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(BadgeCornerShape)
                         .background(FlatPurpleSurface)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = item.version,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            color = FlatPurple,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        style = versionStyle
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(BadgeCornerShape)
                         .background(FlatBlueSurface)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = item.category,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = FlatBlue,
-                            fontSize = 10.sp
-                        )
+                        style = categoryStyle
                     )
                 }
             }
@@ -509,10 +542,7 @@ private fun DependencyItemRow(
 
             Text(
                 text = item.description,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = TextMediumContrast,
-                    fontSize = 11.sp
-                ),
+                style = descriptionStyle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -521,15 +551,11 @@ private fun DependencyItemRow(
 
             Text(
                 text = item.gradleStatement,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    color = if (isChecked) FlatGreen else TextLowContrast,
-                    fontSize = 10.5.sp
-                ),
+                style = gradleStatementStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
-    HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.55f))
+    HorizontalDivider(thickness = 0.5.dp, color = DependencyRowDividerColor)
 }

@@ -1108,8 +1108,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onSheetPageChanged(page: Int) {
-        currentSheetPage = page.coerceIn(0, 2)
-        _uiState.value = _uiState.value.copy(activeSheetPage = currentSheetPage)
+        val clamped = page.coerceIn(0, 2)
+        if (currentSheetPage == clamped && _uiState.value.activeSheetPage == clamped) return
+        currentSheetPage = clamped
+        _uiState.value = _uiState.value.copy(activeSheetPage = clamped)
     }
 
     fun onPinchZoom(pinchFactor: Float) {

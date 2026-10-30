@@ -1,9 +1,13 @@
 package com.example.core.buildchain;
 
+import androidx.compose.runtime.Immutable;
+import java.util.Objects;
+
 /**
  * Immutable single line entry in the build terminal log.
  * Responsibility: Carry line type (command, stdout, stderr, status) and raw text content.
  */
+@Immutable
 public final class TerminalLogEntry {
 
     public enum LineKind {
@@ -27,5 +31,18 @@ public final class TerminalLogEntry {
 
     public String getText() {
         return text;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof TerminalLogEntry)) return false;
+        TerminalLogEntry that = (TerminalLogEntry) o;
+        return kind == that.kind && Objects.equals(text, that.text);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(kind, text);
     }
 }

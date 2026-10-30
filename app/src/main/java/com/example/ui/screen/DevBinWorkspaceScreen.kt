@@ -169,6 +169,12 @@ fun DevBinWorkspaceScreen(
 
                     // 4. Bottom-Up Sheet with Swipe Left/Right (Page 0: Files, Page 1: Terminal, Page 2: Dependencies)
                     if (state.isFileManagerOpen) {
+                        val onInstallOpenJdk25Callback = remember(ideViewModel) { { ideViewModel.installOpenJdk25Toolchain() } }
+                        val onInstallGradleCallback = remember(ideViewModel) { { ideViewModel.installGradleToolchain() } }
+                        val onInstallAndroidSdkCallback = remember(ideViewModel) { { ideViewModel.installAndroidSdkAndAapt2() } }
+                        val onRunSmokeTestCallback = remember(ideViewModel) { { ideViewModel.runApkSmokeTest() } }
+                        val onDismissSheetCallback = remember(ideViewModel) { { ideViewModel.setFileManagerOpen(false) } }
+
                         BottomFileManagerSheet(
                             initialPage = state.activeSheetPage,
                             hasActiveProject = state.hasActiveProject,
@@ -207,20 +213,20 @@ fun DevBinWorkspaceScreen(
                             onRunCommand = ideViewModel::runInteractiveShellCommand,
                             isOpenJdk25Installed = state.isOpenJdk25Installed,
                             isOpenJdk25Installing = state.isOpenJdk25Installing,
-                            onInstallOpenJdk25 = { ideViewModel.installOpenJdk25Toolchain() },
+                            onInstallOpenJdk25 = onInstallOpenJdk25Callback,
                             onValidateOpenJdk25 = ideViewModel::runOpenJdk25ValidationSuite,
                             isGradleInstalled = state.isGradleInstalled,
                             isGradleInstalling = state.isGradleInstalling,
-                            onInstallGradle = { ideViewModel.installGradleToolchain() },
+                            onInstallGradle = onInstallGradleCallback,
                             onValidateGradle = ideViewModel::runGradleValidationSuite,
                             isAndroidSdkInstalled = state.isAndroidSdkInstalled,
                             isAndroidSdkInstalling = state.isAndroidSdkInstalling,
                             isAapt2Installed = state.isAapt2Installed,
                             isAapt2Installing = state.isAapt2Installing,
                             isSmokeTestRunning = state.isSmokeTestRunning,
-                            onInstallAndroidSdk = { ideViewModel.installAndroidSdkAndAapt2() },
-                            onRunSmokeTest = { ideViewModel.runApkSmokeTest() },
-                            onDismiss = { ideViewModel.setFileManagerOpen(false) }
+                            onInstallAndroidSdk = onInstallAndroidSdkCallback,
+                            onRunSmokeTest = onRunSmokeTestCallback,
+                            onDismiss = onDismissSheetCallback
                         )
                     }
                 }

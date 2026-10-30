@@ -1,8 +1,12 @@
 package com.example.core.dependencies;
 
+import androidx.compose.runtime.Immutable;
+import java.util.Objects;
+
 /**
  * Immutable model representing a library dependency artifact in a Maven repository.
  */
+@Immutable
 public final class DependencyArtifactItem {
 
     private final String groupId;
@@ -13,6 +17,9 @@ public final class DependencyArtifactItem {
     private final String category;
     private final String configurationScope;
     private final MavenRepositorySource repository;
+    private final String moduleKey;
+    private final String coordinate;
+    private final String gradleStatement;
 
     public DependencyArtifactItem(
             String groupId,
@@ -34,18 +41,21 @@ public final class DependencyArtifactItem {
                 ? configurationScope.trim()
                 : "implementation";
         this.repository = repository != null ? repository : MavenRepositorySource.GOOGLE_MAVEN;
+        this.moduleKey = this.groupId + ":" + this.artifactId;
+        this.coordinate = this.moduleKey + ":" + this.version;
+        this.gradleStatement = this.configurationScope + " '" + this.coordinate + "'";
     }
 
     public String getModuleKey() {
-        return groupId + ":" + artifactId;
+        return moduleKey;
     }
 
     public String getCoordinate() {
-        return groupId + ":" + artifactId + ":" + version;
+        return coordinate;
     }
 
     public String getGradleStatement() {
-        return configurationScope + " '" + getCoordinate() + "'";
+        return gradleStatement;
     }
 
     public String getGroupId() {
@@ -78,5 +88,23 @@ public final class DependencyArtifactItem {
 
     public MavenRepositorySource getRepository() {
         return repository;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof DependencyArtifactItem)) return false;
+        DependencyArtifactItem that = (DependencyArtifactItem) o;
+        return Objects.equals(coordinate, that.coordinate)
+                && Objects.equals(displayName, that.displayName)
+                && Objects.equals(description, that.description)
+                && Objects.equals(category, that.category)
+                && Objects.equals(configurationScope, that.configurationScope)
+                && repository == that.repository;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(coordinate, displayName, category, configurationScope, repository);
     }
 }
