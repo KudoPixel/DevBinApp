@@ -1,0 +1,221 @@
+package com.example.ui.screen
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.modules.editor.JavaEditorCanvas
+import com.example.ui.modules.filemanager.BottomFileManagerSheet
+import com.example.ui.modules.settings.DevBinSettingsScreen
+import com.example.ui.modules.settings.GradleSettingsScreen
+import com.example.ui.modules.settings.JavaSettingsScreen
+import com.example.ui.modules.tabbar.OpenFilesTabStrip
+import com.example.ui.modules.topbar.DevBinHeaderBar
+import com.example.ui.state.DevBinActiveScreen
+import com.example.ui.state.DevBinIdeViewModel
+import com.example.ui.theme.DarkGrayBackground
+import com.example.ui.theme.DarkGraySurface
+
+/**
+ * Primary DevBin IDE Screen.
+ * Responsibility: Compose the isolated Header (with Play build button & Settings button), Open-Files Tab Bar,
+ * Java Code Editor Canvas, Swipeable Bottom-Up Sheet, and dedicated Settings / Gradle Settings / Java Settings screens.
+ */
+@Composable
+fun DevBinWorkspaceScreen(
+    ideViewModel: DevBinIdeViewModel = viewModel()
+) {
+    val state by ideViewModel.uiState.collectAsStateWithLifecycle()
+    var isHeaderBarVisible by remember { mutableStateOf(true) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkGrayBackground)
+    ) {
+        // System Status Bar Spacer so collapsing the header bar never causes content to overlap status bar icons
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(DarkGraySurface)
+        )
+
+        // Main App Layer (100% available height of the application workspace)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            when (state.activeScreen) {
+                DevBinActiveScreen.SETTINGS -> {
+                    DevBinSettingsScreen(
+                        settings = state.toolchainSettings,
+                        onNavigateBack = ideViewModel::navigateBackFromSettings,
+                        onOpenGradleSettings = ideViewModel::openGradleSettingsScreen,
+                        onOpenJavaSettings = ideViewModel::openJavaSettingsScreen
+                    )
+                }
+
+                DevBinActiveScreen.GRADLE_SETTINGS -> {
+                    GradleSettingsScreen(
+                        settings = state.toolchainSettings,
+                        onNavigateBack = ideViewModel::navigateBackFromSettings,
+                        onDaemonChanged = ideViewModel::updateGradleDaemonEnabled,
+                        onBuildCacheChanged = ideViewModel::updateGradleBuildCacheEnabled,
+                        onConfigCacheChanged = ideViewModel::updateGradleConfigCacheEnabled,
+                        onParallelChanged = ideViewModel::updateGradleParallelEnabled,
+                        onOfflineModeChanged = ideViewModel::updateGradleOfflineMode,
+                        onStacktraceChanged = ideViewModel::updateGradleStacktraceEnabled
+                    )
+                }
+
+                DevBinActiveScreen.JAVA_SETTINGS -> {
+                    JavaSettingsScreen(
+                        settings = state.toolchainSettings,
+                        onNavigateBack = ideViewModel::navigateBackFromSettings,
+                        onJavaMaxHeapChanged = ideViewModel::updateJavaMaxHeapMb,
+                        onJavaInitialHeapChanged = ideViewModel::updateJavaInitialHeapMb,
+                        onJavaMetaspaceChanged = ideViewModel::updateJavaMetaspaceMb,
+                        onResetDefaults = ideViewModel::resetToolchainSettingsToDefaults
+                    )
+                }
+
+                DevBinActiveScreen.WORKSPACE -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        // 1. Minimal Standard Top Header Bar with Play Button and Settings Icon
+                        AnimatedVisibility(
+                            visible = isHeaderBarVisible || state.activeTabId.isEmpty(),
+                            enter = expandVertically(expandFrom = Alignment.Top) + slideInVertically(initialOffsetY = { -it }),
+                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + slideOutVertically(targetOffsetY = { -it })
+                        ) {
+                            DevBinHeaderBar(
+                                projectName = state.currentProjectName,
+                                hasActiveProject = state.hasActiveProject,
+                                isBuilding = state.isBuilding,
+                                onRunBuild = ideViewModel::runProjectBuild,
+                                onOpenSettings = ideViewModel::openSettingsScreen
+                            )
+                        }
+
+                        // 2. Open Files Horizontal Tab Strip at Top of Main Screen
+                        OpenFilesTabStrip(
+                            tabs = state.openTabs,
+                            activeTabId = state.activeTabId,
+                            onSelectTab = ideViewModel::selectTab,
+                            onCloseTab = ideViewModel::closeTab
+                        )
+
+                        // 3. Main Java Code Editor with Syntax Highlighting, Pinch-to-Zoom, Completion & Unified Bottom Bar
+                        JavaEditorCanvas(
+                            activeTabId = state.activeTabId,
+                            activeFilePath = state.activeTabId,
+                            codeContent = state.activeCodeContent,
+                            cursorIndex = state.activeCursorIndex,
+                            zoomScale = state.editorZoomScale,
+                            zoomPercent = state.editorZoomPercent,
+                            canUndo = state.canUndo,
+                            canRedo = state.canRedo,
+                            analysisSnapshot = state.analysisSnapshot,
+                            scopeBreadcrumb = state.scopeBreadcrumb,
+                            completionPrefix = state.completionPrefix,
+                            completionCandidates = state.completionCandidates,
+                            statusBannerMessage = state.statusBannerMessage,
+                            onCodeAndCursorChange = ideViewModel::onCodeAndCursorEdited,
+                            onPinchZoom = ideViewModel::onPinchZoom,
+                            onResetZoom = ideViewModel::resetEditorZoom,
+                            onUndo = ideViewModel::undo,
+                            onRedo = ideViewModel::redo,
+                            onFormatCode = ideViewModel::formatActiveJavaSource,
+                            onInsertSnippetOrSymbol = ideViewModel::insertSymbolOrSnippet,
+                            onAcceptCompletion = ideViewModel::acceptCompletionCandidate,
+                            onDismissCompletion = ideViewModel::dismissCompletion,
+                            onTriggerCompletion = ideViewModel::triggerCodeCompletion,
+                            onOpenFileManager = { ideViewModel.setFileManagerOpen(open = true, page = 0) },
+                            onSaveActiveFile = ideViewModel::saveActiveFile,
+                            onSaveAllFiles = ideViewModel::saveAllOpenFiles,
+                            onHeaderBarVisibilityChange = { visible -> isHeaderBarVisible = visible },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // 4. Bottom-Up Sheet with Swipe Left/Right (Page 0: Files, Page 1: Terminal, Page 2: Dependencies)
+                    if (state.isFileManagerOpen) {
+                        BottomFileManagerSheet(
+                            initialPage = state.activeSheetPage,
+                            hasActiveProject = state.hasActiveProject,
+                            projectName = state.currentProjectName,
+                            packageName = state.currentPackageName,
+                            currentDirectoryPath = state.currentDirectoryPath,
+                            directoryNodes = state.directoryNodes,
+                            activeFilePath = state.activeTabId,
+                            searchQuery = state.fileSearchQuery,
+                            terminalLogs = state.terminalLogs,
+                            terminalTranscript = state.terminalTranscript,
+                            builtApkRelativePath = state.builtApkRelativePath,
+                            selectedApkForInstall = state.selectedApkForInstall,
+                            selectedRepository = state.selectedRepository,
+                            availableDependencies = state.availableDependencies,
+                            enabledDependencyKeys = state.enabledDependencyKeys,
+                            dependencySearchQuery = state.dependencySearchQuery,
+                            isQueryingRemoteDependencies = state.isQueryingRemoteDependencies,
+                            onPageChanged = ideViewModel::onSheetPageChanged,
+                            onSearchQueryChange = ideViewModel::updateFileSearchQuery,
+                            onEnterDirectory = ideViewModel::enterDirectory,
+                            onNavigateUpDirectory = ideViewModel::navigateUpDirectory,
+                            onSelectFile = ideViewModel::openFileInTab,
+                            onInstallApk = ideViewModel::promptInstallApk,
+                            onLaunchSystemInstaller = ideViewModel::launchSystemInstaller,
+                            onDismissApkDialog = ideViewModel::dismissApkInstallDialog,
+                            onOpenApkFolder = ideViewModel::openApkOutputFolder,
+                            onSelectRepository = ideViewModel::selectMavenRepository,
+                            onDependencySearchQueryChange = ideViewModel::updateDependencySearchQuery,
+                            onToggleDependency = ideViewModel::toggleDependency,
+                            onOpenBuildGradleFile = ideViewModel::openBuildGradleInEditor,
+                            onCreateProject = ideViewModel::createProjectFromTemplate,
+                            onCreateJavaFile = ideViewModel::createNewJavaFile,
+                            onDeleteFile = ideViewModel::deleteFile,
+                            onRunCommand = ideViewModel::runInteractiveShellCommand,
+                            isOpenJdk25Installed = state.isOpenJdk25Installed,
+                            isOpenJdk25Installing = state.isOpenJdk25Installing,
+                            onInstallOpenJdk25 = { ideViewModel.installOpenJdk25Toolchain() },
+                            onValidateOpenJdk25 = ideViewModel::runOpenJdk25ValidationSuite,
+                            isGradleInstalled = state.isGradleInstalled,
+                            isGradleInstalling = state.isGradleInstalling,
+                            onInstallGradle = { ideViewModel.installGradleToolchain() },
+                            onValidateGradle = ideViewModel::runGradleValidationSuite,
+                            isAndroidSdkInstalled = state.isAndroidSdkInstalled,
+                            isAndroidSdkInstalling = state.isAndroidSdkInstalling,
+                            isAapt2Installed = state.isAapt2Installed,
+                            isAapt2Installing = state.isAapt2Installing,
+                            isSmokeTestRunning = state.isSmokeTestRunning,
+                            onInstallAndroidSdk = { ideViewModel.installAndroidSdkAndAapt2() },
+                            onRunSmokeTest = { ideViewModel.runApkSmokeTest() },
+                            onDismiss = { ideViewModel.setFileManagerOpen(false) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

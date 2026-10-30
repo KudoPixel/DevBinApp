@@ -1,0 +1,431 @@
+package com.example.ui.modules.dependencies
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.core.dependencies.DependencyArtifactItem
+import com.example.core.dependencies.MavenRepositorySource
+import com.example.ui.theme.DarkGrayBackground
+import com.example.ui.theme.DarkGrayBorder
+import com.example.ui.theme.DarkGraySurface
+import com.example.ui.theme.FlatBlue
+import com.example.ui.theme.FlatBlueSurface
+import com.example.ui.theme.FlatGreen
+import com.example.ui.theme.FlatGreenSurface
+import com.example.ui.theme.FlatPurple
+import com.example.ui.theme.FlatPurpleSurface
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.TextHighContrast
+import com.example.ui.theme.TextLowContrast
+import com.example.ui.theme.TextMediumContrast
+
+/**
+ * Isolated Dependency Manager Page module.
+ * Responsibility: Allow selecting a Maven repository, browsing/searching available libraries,
+ * and checking/unchecking items to automatically inject or remove them in app/build.gradle.
+ */
+@Composable
+fun DependencyManagerPage(
+    hasActiveProject: Boolean,
+    projectName: String,
+    selectedRepository: MavenRepositorySource,
+    availableDependencies: List<DependencyArtifactItem>,
+    enabledModuleKeys: Set<String>,
+    searchQuery: String,
+    isQueryingRemote: Boolean,
+    onSelectRepository: (MavenRepositorySource) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleDependency: (DependencyArtifactItem, Boolean) -> Unit,
+    onOpenBuildGradleFile: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DarkGraySurface)
+            .testTag("dependency_manager_page")
+    ) {
+        // 1. Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(FlatBlueSurface)
+                        .border(1.dp, FlatBlue.copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Extension,
+                        contentDescription = null,
+                        tint = FlatBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Gradle Dependencies",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = TextHighContrast,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = if (hasActiveProject) {
+                            "${enabledModuleKeys.size} active in app/build.gradle • ${selectedRepository.hostLabel}"
+                        } else {
+                            "Create or open a project to manage dependencies"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = if (enabledModuleKeys.isNotEmpty()) FlatGreen else TextMediumContrast
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (hasActiveProject) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(FlatPurpleSurface)
+                            .border(1.dp, FlatPurple.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenBuildGradleFile)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("open_build_gradle_button"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = "Open app/build.gradle",
+                            tint = FlatPurple,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "build.gradle",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = TextHighContrast,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_dependencies_sheet_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = TextMediumContrast
+                    )
+                }
+            }
+        }
+
+        if (!hasActiveProject) {
+            HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No active project.\nSwitch to the Files tab and tap New Project to create an Android Java project first.",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = TextMediumContrast,
+                        textAlign = TextAlign.Center
+                    )
+                )
+            }
+            return@Column
+        }
+
+        // 2. Repository Selector Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DarkGrayBackground)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (repo in MavenRepositorySource.values()) {
+                val isSelected = repo == selectedRepository
+                val accentColor = when (repo) {
+                    MavenRepositorySource.GOOGLE_MAVEN -> FlatGreen
+                    MavenRepositorySource.MAVEN_CENTRAL -> FlatBlue
+                    MavenRepositorySource.GRADLE_PORTAL -> FlatPurple
+                }
+                val surfaceColor = when (repo) {
+                    MavenRepositorySource.GOOGLE_MAVEN -> FlatGreenSurface
+                    MavenRepositorySource.MAVEN_CENTRAL -> FlatBlueSurface
+                    MavenRepositorySource.GRADLE_PORTAL -> FlatPurpleSurface
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) surfaceColor else DarkGraySurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) accentColor else DarkGrayBorder,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onSelectRepository(repo) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("repo_chip_${repo.id}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        tint = if (isSelected) accentColor else TextLowContrast,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = repo.displayName,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = if (isSelected) TextHighContrast else TextMediumContrast,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+
+        // 3. Search Input Field
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            placeholder = {
+                Text(
+                    text = if (isQueryingRemote) {
+                        "Querying ${selectedRepository.displayName} index…"
+                    } else {
+                        stringResource(R.string.search_dependencies_hint)
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(color = TextLowContrast)
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = FlatBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = FlatBlue,
+                unfocusedBorderColor = DarkGrayBorder,
+                focusedContainerColor = DarkGrayBackground,
+                unfocusedContainerColor = DarkGrayBackground,
+                focusedTextColor = TextHighContrast,
+                unfocusedTextColor = TextHighContrast,
+                cursorColor = FlatPurple
+            ),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .testTag("dependency_search_input")
+        )
+
+        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+
+        // 4. Library Checkbox List
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("dependency_catalog_list")
+        ) {
+            items(availableDependencies, key = { it.moduleKey }) { item ->
+                val isChecked = enabledModuleKeys.contains(item.moduleKey)
+                DependencyItemRow(
+                    item = item,
+                    isChecked = isChecked,
+                    onToggle = { checked -> onToggleDependency(item, checked) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DependencyItemRow(
+    item: DependencyArtifactItem,
+    isChecked: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    val rowBg = if (isChecked) FlatGreenSurface.copy(alpha = 0.28f) else DarkGraySurface
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable { onToggle(!isChecked) }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("dependency_row_${item.artifactId}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = isChecked,
+            onCheckedChange = { checked -> onToggle(checked) },
+            colors = CheckboxDefaults.colors(
+                checkedColor = FlatGreen,
+                uncheckedColor = TextMediumContrast,
+                checkmarkColor = DarkGrayBackground
+            ),
+            modifier = Modifier.testTag("dependency_checkbox_${item.artifactId}")
+        )
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = if (isChecked) FlatGreen else TextHighContrast,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(FlatPurpleSurface)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = item.version,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            color = FlatPurple,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(FlatBlueSurface)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = item.category,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = FlatBlue,
+                            fontSize = 10.sp
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = item.description,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextMediumContrast,
+                    fontSize = 11.sp
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = item.gradleStatement,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    color = if (isChecked) FlatGreen else TextLowContrast,
+                    fontSize = 10.5.sp
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.55f))
+}

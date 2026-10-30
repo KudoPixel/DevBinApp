@@ -1,0 +1,376 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.analyzer.JavaCodeAnalyzer
+import com.example.core.buildchain.ProjectBuildToolchainModule
+import com.example.core.completion.JavaAutoImportModule
+import com.example.core.completion.JavaCompletionEngine
+import com.example.core.dependencies.GradleDependencyFilePatcher
+import com.example.core.dependencies.MavenRepositoryCatalogModule
+import com.example.core.dependencies.MavenRepositorySource
+import com.example.core.formatter.FormatConfig
+import com.example.core.formatter.JavaSourceFormatter
+import com.example.core.lexer.JavaFastLexer
+import com.example.core.lexer.TokenType
+import com.example.core.storage.PrivateProjectStorageModule
+import com.example.core.templates.AndroidJavaProjectTemplateModule
+import com.example.core.templates.ProjectTemplateBlueprint
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    @Test
+    fun `read app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("DevBin", appName)
+    }
+
+    @Test
+    fun `core java lexer and formatter and analyzer work independently`() {
+        val raw = "package com.devbin;\npublic class Sample {\npublic void run(){System.out.println(\"Hi\");}\n}"
+        val formatted = JavaSourceFormatter().format(raw, FormatConfig.standardJava())
+        assertTrue(formatted.contains("    public void run()"))
+
+        val tokens = JavaFastLexer().tokenize(formatted)
+        assertTrue(tokens.any { it.type == TokenType.KEYWORD })
+        assertTrue(tokens.any { it.type == TokenType.STRING_LITERAL })
+
+        val snapshot = JavaCodeAnalyzer().analyze(formatted)
+        assertEquals("com.devbin", snapshot.packageName)
+        assertEquals("Sample", snapshot.primaryTypeName)
+        assertTrue(snapshot.isStructurallyValid)
+
+        val suggestions = JavaCompletionEngine().suggest("System.", 7, snapshot.symbols, false)
+        assertTrue(suggestions.isNotEmpty())
+    }
+
+    @Test
+    fun `upgraded formatter and smart enter auto indentation respect file pattern`() {
+        val formatter = JavaSourceFormatter()
+
+        // 1. Test K&R block expansion, keyword/operator spacing, and switch/case indentation
+        val cramped = "public class A {\npublic void test(int x){\nif(x==1){System.out.println(x);}else{switch(x){\ncase 2:\nSystem.out.println(2);\nbreak;\n}}\n}\n}"
+        val formatted = formatter.format(cramped, "A.java", null)
+        assertTrue(formatted.contains("    public void test(int x) {"))
+        assertTrue(formatted.contains("        if (x == 1) {"))
+        assertTrue(formatted.contains("            System.out.println(x);"))
+        assertTrue(formatted.contains("        } else {"))
+        assertTrue(formatted.contains("                case 2:"))
+        assertTrue(formatted.contains("                    System.out.println(2);"))
+
+        // 2. Test Enter between '{' and '}' in a 4-space file
+        val beforeEnterBraces = "public class A {\n    public void run() {}"
+        val afterEnterBraces = "public class A {\n    public void run() {\n}"
+        val enterPos = beforeEnterBraces.length - 1
+        val braceSplit = formatter.applySmartTypingAdjustments(
+            beforeEnterBraces,
+            enterPos,
+            enterPos,
+            afterEnterBraces,
+            enterPos + 1,
+            "A.java"
+        )
+        assertTrue(braceSplit.transformed)
+        assertEquals("public class A {\n    public void run() {\n        \n    }", braceSplit.text)
+        assertEquals("public class A {\n    public void run() {\n        ".length, braceSplit.cursorIndex)
+
+        // 3. Test Enter in a 2-space indented file (detects 2-space pattern)
+        val twoSpaceOld = "class B {\n  void f() {\n    int a = 1;"
+        val twoSpaceNew = "class B {\n  void f() {\n    int a = 1;\n"
+        val twoSpaceRes = formatter.applySmartTypingAdjustments(
+            twoSpaceOld,
+            twoSpaceOld.length,
+            twoSpaceOld.length,
+            twoSpaceNew,
+            twoSpaceNew.length,
+            "B.java"
+        )
+        assertTrue(twoSpaceRes.transformed)
+        assertEquals("class B {\n  void f() {\n    int a = 1;\n    ", twoSpaceRes.text)
+    }
+
+    @Test
+    fun `library completion scanning and auto import injection work together`() {
+        val source = "package com.devbin.app;\n\npublic class MainActivity {\n    public void test() {\n        But\n    }\n}\n"
+        val cursorAtBut = source.indexOf("But") + 3
+        val snapshot = JavaCodeAnalyzer().analyze(source)
+
+        val engine = JavaCompletionEngine()
+        val candidates = engine.suggest(source, cursorAtBut, snapshot.symbols, null, emptySet(), false)
+
+        val btnCandidate = candidates.firstOrNull { it.label == "Button" }
+        assertTrue(btnCandidate != null)
+        assertEquals("android.widget.Button", btnCandidate!!.requiredImportFqcn)
+
+        val autoImporter = JavaAutoImportModule()
+        val result = autoImporter.ensureImported(source, cursorAtBut, btnCandidate.requiredImportFqcn)
+        assertTrue(result.isImportAdded)
+        assertTrue(result.sourceCode.contains("import android.widget.Button;"))
+
+        // Second time should not add duplicate import
+        val secondResult = autoImporter.ensureImported(
+            result.sourceCode,
+            result.cursorOffset,
+            btnCandidate.requiredImportFqcn
+        )
+        assertFalse(secondResult.isImportAdded)
+    }
+
+    @Test
+    fun `dynamic reflection and bytecode completion engine resolves real methods and chained calls`() {
+        val engine = JavaCompletionEngine()
+        val analyzer = JavaCodeAnalyzer()
+
+        // 1. Dynamic String methods via variable type inference (not in any static list)
+        val strSource = """
+            package com.devbin.app;
+            import java.util.List;
+            import android.app.Activity;
+            public class MainActivity extends Activity {
+                public void demo(String greeting) {
+                    StringBuilder sb = new StringBuilder();
+                    greeting.sub
+                }
+            }
+        """.trimIndent()
+        val subCursor = strSource.indexOf("greeting.sub") + "greeting.sub".length
+        val strSnapshot = analyzer.analyze(strSource)
+        val strSuggestions = engine.suggest(strSource, subCursor, strSnapshot.symbols, false)
+        assertTrue(strSuggestions.any { it.label == "substring" && it.typeBadge == "String" })
+
+        // 2. Chained method call resolution: sb.append("x").rev -> resolves StringBuilder.reverse()
+        val chainSource = strSource.replace("greeting.sub", "sb.append(\"x\").rev")
+        val chainCursor = chainSource.indexOf("sb.append(\"x\").rev") + "sb.append(\"x\").rev".length
+        val chainSuggestions = engine.suggest(chainSource, chainCursor, analyzer.analyze(chainSource).symbols, false)
+        assertTrue(chainSuggestions.any { it.label == "reverse" && it.typeBadge == "StringBuilder" })
+
+        // 3. Chained field resolution: System.out.pri -> resolves PrintStream.println / printf
+        val sysOutSource = strSource.replace("greeting.sub", "System.out.pri")
+        val sysOutCursor = sysOutSource.indexOf("System.out.pri") + "System.out.pri".length
+        val sysOutSuggestions = engine.suggest(sysOutSource, sysOutCursor, analyzer.analyze(sysOutSource).symbols, false)
+        assertTrue(sysOutSuggestions.any { it.label == "println" })
+        assertTrue(sysOutSuggestions.any { it.label == "printf" })
+
+        // 4. Static class reflection: Math.atan -> resolves Math.atan2 / atan
+        val mathSource = strSource.replace("greeting.sub", "Math.atan")
+        val mathCursor = mathSource.indexOf("Math.atan") + "Math.atan".length
+        val mathSuggestions = engine.suggest(mathSource, mathCursor, analyzer.analyze(mathSource).symbols, false)
+        assertTrue(mathSuggestions.any { it.label == "atan2" && it.typeBadge == "double" })
+
+        // 5. Superclass inheritance (extends Activity -> findViewById without 'this.')
+        val inheritedSource = strSource.replace("greeting.sub", "findViewBy")
+        val inheritedCursor = inheritedSource.indexOf("findViewBy") + "findViewBy".length
+        val inheritedSuggestions = engine.suggest(inheritedSource, inheritedCursor, analyzer.analyze(inheritedSource).symbols, false)
+        assertTrue(inheritedSuggestions.any { it.label == "findViewById" })
+
+        // 6. Custom user class in same file (inner class & sibling class, single-line & multi-line methods, package-private fields)
+        val userClassSource = """
+            package com.devbin.app;
+            public class MainActivity {
+                class Calculator {
+                    int lastResult = 0;
+                    public int multiply(int a, int b) { lastResult = a * b; return lastResult; }
+                    void resetValue()
+                    {
+                        lastResult = 0;
+                    }
+                }
+                public void test() {
+                    Calculator calc = new Calculator();
+                    calc.mul
+                }
+            }
+            class personHelper {
+                String fullName = "Ali";
+                public String formatGreeting(String msg) { return fullName + ": " + msg; }
+            }
+        """.trimIndent()
+        val calcCursor = userClassSource.indexOf("calc.mul") + "calc.mul".length
+        val calcSuggestions = engine.suggest(userClassSource, calcCursor, analyzer.analyze(userClassSource).symbols, false)
+        assertTrue(calcSuggestions.any { it.label == "multiply" && it.typeBadge == "int" })
+
+        // Also test right after dot 'calc.' (empty prefix) -> suggests multiply, resetValue, lastResult
+        val calcDotSource = userClassSource.replace("calc.mul", "calc.")
+        val calcDotCursor = calcDotSource.indexOf("calc.") + "calc.".length
+        val calcDotSuggestions = engine.suggest(calcDotSource, calcDotCursor, analyzer.analyze(calcDotSource).symbols, false)
+        assertTrue(calcDotSuggestions.any { it.label == "multiply" })
+        assertTrue(calcDotSuggestions.any { it.label == "resetValue" })
+        assertTrue(calcDotSuggestions.any { it.label == "lastResult" })
+
+        // Test lowercase class name & separate variable assignment: personHelper p; p = new personHelper(); p.for
+        val lowerClassSource = userClassSource.replace(
+            "Calculator calc = new Calculator();\n        calc.mul",
+            "personHelper p;\n        p = new personHelper();\n        p.for"
+        )
+        val lowerCursor = lowerClassSource.indexOf("p.for") + "p.for".length
+        val lowerSuggestions = engine.suggest(lowerClassSource, lowerCursor, analyzer.analyze(lowerClassSource).symbols, false)
+        assertTrue(lowerSuggestions.any { it.label == "formatGreeting" && it.typeBadge == "String" })
+
+        // 7. Custom user class edited in another unsaved open tab
+        val otherTabCode = """
+            package com.devbin.app;
+            public class OrderService {
+                public boolean submitOrder(String itemId) {
+                    return true;
+                }
+            }
+        """.trimIndent()
+        engine.librarySymbolIndexer.updateInMemorySource("app/src/main/java/com/devbin/app/OrderService.java", otherTabCode)
+        val crossTabSource = userClassSource.replace(
+            "Calculator calc = new Calculator();\n        calc.mul",
+            "OrderService service = new OrderService();\n        service.sub"
+        )
+        val crossTabCursor = crossTabSource.indexOf("service.sub") + "service.sub".length
+        val crossTabSuggestions = engine.suggest(crossTabSource, crossTabCursor, analyzer.analyze(crossTabSource).symbols, false)
+        assertTrue(crossTabSuggestions.any { it.label == "submitOrder" && it.typeBadge == "boolean" })
+
+        // 8. SDK object member reflection (Button and Bundle with inherited View methods)
+        val sdkObjectSource = """
+            package com.devbin.app;
+            import android.widget.Button;
+            import android.os.Bundle;
+            public class SdkTest {
+                public void run() {
+                    Button btn = new Button(null);
+                    Bundle bundle = new Bundle();
+                    btn.
+                }
+            }
+        """.trimIndent()
+        val btnDotCursor = sdkObjectSource.lastIndexOf("btn.") + "btn.".length
+        val btnSuggestions = engine.suggest(sdkObjectSource, btnDotCursor, analyzer.analyze(sdkObjectSource).symbols, null, emptySet(), false)
+        assertTrue(btnSuggestions.any { it.label == "setText" })
+        assertTrue(btnSuggestions.any { it.label == "setOnClickListener" })
+        assertTrue(btnSuggestions.any { it.label == "setVisibility" })
+
+        val bundleSource = sdkObjectSource.replace("\n        btn.", "\n        bundle.put")
+        val bundleCursor = bundleSource.indexOf("bundle.put") + "bundle.put".length
+        val bundleSuggestions = engine.suggest(bundleSource, bundleCursor, analyzer.analyze(bundleSource).symbols, null, emptySet(), false)
+        assertTrue(bundleSuggestions.any { it.label == "putString" })
+        assertTrue(bundleSuggestions.any { it.label == "putInt" })
+        assertTrue(bundleSuggestions.any { it.label == "putBoolean" })
+
+        // 9. Verify real bytecode .jar in dependency-cache extracts 100% of classes and methods (zero hardcoding)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val projectRoot = File(context.filesDir, "devbin_workspace/projects/BytecodeTestApp").apply { mkdirs() }
+        val customJarDir = File(context.filesDir, "dependency-cache/org.example.custom/sdk/1.0.0").apply { mkdirs() }
+        val customJarFile = File(customJarDir, "sdk-1.0.0.jar")
+
+        // Package real compiled .class bytecode from our own test runtime into a multi-entry compressed .jar
+        val classesToPack = listOf(
+            com.example.core.formatter.FormatConfig::class.java,
+            com.example.core.formatter.JavaSourceFormatter::class.java,
+            com.example.core.zoom.ZoomScaleController::class.java
+        )
+        java.util.zip.ZipOutputStream(java.io.FileOutputStream(customJarFile)).use { zos ->
+            for (cls in classesToPack) {
+                val entryPath = cls.name.replace('.', '/') + ".class"
+                val bytes = cls.classLoader!!.getResourceAsStream(entryPath)!!.readBytes()
+                zos.putNextEntry(java.util.zip.ZipEntry(entryPath))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+
+        val customDeps = setOf("org.example.custom:sdk")
+        val classQuerySource = """
+            package com.devbin.app;
+            public class BytecodeCheck {
+                public void test() {
+                    ZoomScale
+                }
+            }
+        """.trimIndent()
+        val classQueryCursor = classQuerySource.indexOf("ZoomScale") + "ZoomScale".length
+        val extractedClassSuggestions = engine.suggest(
+            classQuerySource,
+            classQueryCursor,
+            analyzer.analyze(classQuerySource).symbols,
+            projectRoot,
+            customDeps,
+            false
+        )
+        assertTrue(extractedClassSuggestions.any {
+            it.label == "ZoomScaleController" && it.requiredImportFqcn == "com.example.core.zoom.ZoomScaleController"
+        })
+    }
+
+    @Test
+    fun `private storage and build toolchain compile and debug sign apk`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = PrivateProjectStorageModule(context.filesDir)
+        val template = AndroidJavaProjectTemplateModule()
+        val blueprint = ProjectTemplateBlueprint("TestBuildApp", "com.devbin.testbuild")
+        val entries = template.generateProjectEntries(blueprint)
+        val mainRel = template.getMainActivityPath(blueprint)
+
+        val rootDir = storage.initializeAndActivateProject(blueprint, entries, mainRel)
+        assertTrue(storage.hasActiveProject())
+        assertEquals("TestBuildApp", storage.activeProjectName)
+
+        // Verify non-tree direct folder listing at root
+        val rootChildren = storage.listDirectChildren("", "")
+        assertTrue(rootChildren.any { it.name == "app" && it.isDirectory })
+        assertTrue(rootChildren.any { it.name == "settings.gradle" && !it.isDirectory })
+
+        // Verify dependency catalog and Gradle dependency patcher
+        val catalog = MavenRepositoryCatalogModule()
+        val googleItems = catalog.getCatalogForRepository(MavenRepositorySource.GOOGLE_MAVEN, "")
+        assertTrue(googleItems.isNotEmpty())
+        val materialItem = googleItems.first { it.artifactId == "material" }
+
+        val patcher = GradleDependencyFilePatcher()
+        val initialGradle = storage.readFile("app/build.gradle")
+        assertFalse(patcher.isDependencyPresent(initialGradle, materialItem))
+
+        val patchedGradle = patcher.setDependencyChecked(initialGradle, materialItem, true)
+        assertTrue(patcher.isDependencyPresent(patchedGradle, materialItem))
+        assertTrue(patchedGradle.contains("implementation 'com.google.android.material:material:1.12.0'"))
+
+        val unpatchedGradle = patcher.setDependencyChecked(patchedGradle, materialItem, false)
+        assertFalse(patcher.isDependencyPresent(unpatchedGradle, materialItem))
+
+        // Edit strings.xml to a custom user string and verify the compiled APK reflects the change
+        val customStringsXml = """
+            <resources>
+                <string name="app_name">TestBuildApp</string>
+                <string name="hello_world">Salam Az DevBin Compiler!</string>
+            </resources>
+        """.trimIndent()
+        storage.writeFile("app/src/main/res/values/strings.xml", customStringsXml)
+
+        // Execute full Gradle build toolchain using active engine
+        val buildResult = ProjectBuildToolchainModule().executeBuild(
+            rootDir,
+            storage.activeProjectName,
+            storage.activePackageName
+        )
+        assertTrue(buildResult.isSuccess)
+        val builtApk = File(buildResult.outputApkPath)
+        assertTrue(builtApk.exists())
+        assertTrue(buildResult.outputApkBytes > 4096)
+        assertTrue(buildResult.fullTranscript.contains("Salam Az DevBin Compiler!"))
+        assertTrue(buildResult.fullTranscript.contains("BUILD SUCCESSFUL"))
+
+        // Verify APK signature using Google's official ApkVerifier (v1 + v2 + v3)
+        val verifierResult = com.android.apksig.ApkVerifier.Builder(builtApk)
+            .setMinCheckedPlatformVersion(21)
+            .build()
+            .verify()
+        assertTrue(verifierResult.isVerified)
+        assertTrue(verifierResult.isVerifiedUsingV1Scheme)
+        assertTrue(verifierResult.isVerifiedUsingV2Scheme)
+        assertTrue(verifierResult.isVerifiedUsingV3Scheme)
+    }
+}

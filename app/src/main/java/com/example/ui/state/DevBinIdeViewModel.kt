@@ -1,0 +1,1701 @@
+package com.example.ui.state
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.analyzer.AnalysisSnapshot
+import com.example.core.analyzer.JavaCodeAnalyzer
+import com.example.core.buildchain.ProjectBuildToolchainModule
+import com.example.core.buildchain.TerminalLogEntry
+import com.example.core.completion.CompletionCandidate
+import com.example.core.completion.JavaAutoImportModule
+import com.example.core.completion.JavaCompletionEngine
+import com.example.core.dependencies.DependencyArtifactItem
+import com.example.core.dependencies.GradleDependencyFilePatcher
+import com.example.core.dependencies.MavenRepositoryCatalogModule
+import com.example.core.dependencies.MavenRepositorySource
+import com.example.core.toolchain.RuntimeTempManager
+import com.example.core.toolchain.ToolchainProcessBuilder
+import com.example.core.formatter.FormatConfig
+import com.example.core.formatter.JavaSourceFormatter
+import com.example.core.installer.ApkInstallModule
+import com.example.core.installer.InstalledApkInfo
+import com.example.core.storage.PrivateProjectStorageModule
+import com.example.core.tabbuffer.TabBufferItem
+import com.example.core.tabbuffer.TabBufferManager
+import com.example.core.templates.AndroidJavaProjectTemplateModule
+import com.example.core.templates.ProjectTemplateBlueprint
+import com.example.core.vfs.VfsNode
+import com.example.core.zoom.ZoomScaleController
+import com.example.core.buildchain.engine.BuildEngineManager
+import com.example.core.buildchain.engine.EngineKind
+import com.example.core.buildchain.engine.LiveBuildLogCallback
+import com.example.core.toolchain.openjdk25.OpenJdk25ToolchainManager
+import com.example.core.toolchain.gradle.GradleToolchainManager
+import com.example.core.toolchain.ToolchainSettingsManager
+import com.example.core.zsh.ZshManager
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class DevBinActiveScreen {
+    WORKSPACE,
+    SETTINGS,
+    GRADLE_SETTINGS,
+    JAVA_SETTINGS
+}
+
+/**
+ * Immutable UI state for the DevBin IDE workspace.
+ */
+data class DevBinWorkspaceUiState(
+    val hasActiveProject: Boolean = false,
+    val currentProjectName: String = "",
+    val currentPackageName: String = "",
+    val currentDirectoryPath: String = "",
+    val openTabs: List<TabBufferItem> = emptyList(),
+    val activeTabId: String = "",
+    val activeFileName: String = "",
+    val activeCodeContent: String = "",
+    val activeCursorIndex: Int = 0,
+    val editorZoomScale: Float = ZoomScaleController.DEFAULT_SCALE,
+    val editorZoomPercent: Int = 100,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val analysisSnapshot: AnalysisSnapshot = AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0),
+    val scopeBreadcrumb: String = "",
+    val completionPrefix: String = "",
+    val completionCandidates: List<CompletionCandidate> = emptyList(),
+    val directoryNodes: List<VfsNode> = emptyList(),
+    val fileSearchQuery: String = "",
+    val isFileManagerOpen: Boolean = false,
+    val activeSheetPage: Int = 0,
+    val isBuilding: Boolean = false,
+    val terminalLogs: List<TerminalLogEntry> = emptyList(),
+    val terminalTranscript: String = "",
+    val builtApkRelativePath: String = "",
+    val selectedApkForInstall: InstalledApkInfo? = null,
+    val selectedRepository: MavenRepositorySource = MavenRepositorySource.GOOGLE_MAVEN,
+    val availableDependencies: List<DependencyArtifactItem> = emptyList(),
+    val enabledDependencyKeys: Set<String> = emptySet(),
+    val dependencySearchQuery: String = "",
+    val isQueryingRemoteDependencies: Boolean = false,
+    val activeEngineKind: EngineKind = EngineKind.OPENJDK_25_NATIVE,
+    val statusBannerMessage: String? = null,
+    val isOpenJdk25Installed: Boolean = false,
+    val isOpenJdk25Installing: Boolean = false,
+    val isGradleInstalled: Boolean = false,
+    val isGradleInstalling: Boolean = false,
+    val gradleStatusText: String = "",
+    val isAndroidSdkInstalled: Boolean = false,
+    val isAndroidSdkInstalling: Boolean = false,
+    val isAapt2Installed: Boolean = false,
+    val isAapt2Installing: Boolean = false,
+    val isSmokeTestRunning: Boolean = false,
+    val activeScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE,
+    val toolchainSettings: ToolchainSettingsManager.ToolchainSettings = ToolchainSettingsManager.ToolchainSettings.defaults()
+)
+
+/**
+ * Coordinator ViewModel that connects isolated Java modules (Private Storage, Template Generator,
+ * Gradle Build Toolchain, APK Installer, Maven Dependency Manager, Lexer, Analyzer, Formatter,
+ * Completion, Zoom) to Compose UI state.
+ */
+class DevBinIdeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val storageModule = PrivateProjectStorageModule(application.filesDir)
+    private val tabManager = TabBufferManager()
+    private val codeAnalyzer = JavaCodeAnalyzer()
+    private val sourceFormatter = JavaSourceFormatter()
+    private val completionEngine = JavaCompletionEngine()
+    private val autoImportModule = JavaAutoImportModule()
+    private val zoomController = ZoomScaleController()
+    private val templateModule = AndroidJavaProjectTemplateModule()
+    private val buildToolchain = ProjectBuildToolchainModule()
+    private val apkInstaller = ApkInstallModule()
+    private val dependencyCatalog = MavenRepositoryCatalogModule()
+    private val dependencyPatcher = GradleDependencyFilePatcher()
+
+    private var currentDirectoryPath: String = ""
+    private var currentSearchQuery: String = ""
+    private var currentZoomScale: Float = ZoomScaleController.DEFAULT_SCALE
+    private var isFileSheetVisible: Boolean = false
+    private var currentSheetPage: Int = 0
+    private var isBuildRunning: Boolean = false
+    private var buildLogs: List<TerminalLogEntry> = emptyList()
+    private var buildTranscript: String = ""
+    private var builtApkRelPath: String = ""
+    private var pendingApkInstallInfo: InstalledApkInfo? = null
+
+    private var selectedRepo: MavenRepositorySource = MavenRepositorySource.GOOGLE_MAVEN
+    private var depSearchQuery: String = ""
+    private var remoteCatalogItems: List<DependencyArtifactItem>? = null
+    private var isQueryingRemoteDeps: Boolean = false
+    private var remoteQueryJob: Job? = null
+    private var completionAnalysisJob: Job? = null
+
+    private var transientBanner: String? = null
+    private var isOpenJdk25Installing: Boolean = false
+    private var isGradleInstalling: Boolean = false
+    private var isAndroidSdkInstalling: Boolean = false
+    private var isAapt2Installing: Boolean = false
+    private var isSmokeTestRunning: Boolean = false
+    private var isCurlInstalling: Boolean = false
+    private var isGitInstalling: Boolean = false
+    private var currentScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE
+    private var currentToolchainSettings: ToolchainSettingsManager.ToolchainSettings =
+        ToolchainSettingsManager.getInstance().load(application.filesDir)
+
+    private val _uiState = MutableStateFlow(DevBinWorkspaceUiState())
+    val uiState: StateFlow<DevBinWorkspaceUiState> = _uiState.asStateFlow()
+
+    init {
+        if (storageModule.hasActiveProject()) {
+            val savedFile = storageModule.lastOpenFileRelativePath
+            if (savedFile.isNotEmpty()) {
+                val node = storageModule.getNode(savedFile)
+                if (node != null && !node.isDirectory) {
+                    tabManager.openOrSelectTab(
+                        node.path,
+                        node.name,
+                        node.extension,
+                        storageModule.readFile(node.path)
+                    )
+                }
+            }
+            val candidateApk = ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH
+            if (storageModule.getNode(candidateApk) != null) {
+                builtApkRelPath = candidateApk
+            }
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+        warmUpCompletionIndexAsync()
+
+        // Automatic background OpenJDK 25.0.5 ARM64, curl, and git download and setup on first launch without requiring button click
+        val openJdkManager = OpenJdk25ToolchainManager.getInstance()
+        val filesDir = application.filesDir
+        RuntimeTempManager.initAppDirs(filesDir, application.cacheDir)
+        File(filesDir, "home").mkdirs()
+        if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isArm64Architecture()) {
+            installOpenJdk25Toolchain(openSheet = false)
+        }
+        if (!com.example.core.zsh.ZshManager.isCurlInstalled(filesDir)) {
+            installCurlToolchain(openSheet = false)
+        }
+        if (!com.example.core.zsh.ZshManager.isGitInstalled(filesDir)) {
+            installGitToolchain(openSheet = false)
+        }
+    }
+
+    fun createProjectFromTemplate(rawProjectName: String, rawPackageName: String) {
+        val blueprint = ProjectTemplateBlueprint(rawProjectName, rawPackageName)
+        val entries = templateModule.generateProjectEntries(blueprint)
+        val mainActivityPath = templateModule.getMainActivityPath(blueprint)
+
+        tabManager.clearAll()
+        storageModule.initializeAndActivateProject(blueprint, entries, mainActivityPath)
+        currentDirectoryPath = ""
+        currentSearchQuery = ""
+        builtApkRelPath = ""
+        pendingApkInstallInfo = null
+
+        val mainNode = storageModule.getNode(mainActivityPath)
+        if (mainNode != null) {
+            tabManager.openOrSelectTab(
+                mainNode.path,
+                mainNode.name,
+                mainNode.extension,
+                storageModule.readFile(mainNode.path)
+            )
+        }
+
+        transientBanner = "Project ${blueprint.projectName} active in private storage"
+        syncState(computeCompletions = false, forceCompletions = false)
+        warmUpCompletionIndexAsync()
+    }
+
+    fun selectMavenRepository(repository: MavenRepositorySource) {
+        selectedRepo = repository
+        remoteCatalogItems = null
+        syncState(computeCompletions = false, forceCompletions = false)
+        if (depSearchQuery.trim().length >= 2) {
+            triggerRemoteDependencySearch(repository, depSearchQuery)
+        }
+    }
+
+    fun updateDependencySearchQuery(query: String) {
+        depSearchQuery = query
+        remoteCatalogItems = null
+        syncState(computeCompletions = false, forceCompletions = false)
+        if (query.trim().length >= 2) {
+            triggerRemoteDependencySearch(selectedRepo, query)
+        } else {
+            remoteQueryJob?.cancel()
+            isQueryingRemoteDeps = false
+            syncState(computeCompletions = false, forceCompletions = false)
+        }
+    }
+
+    private fun triggerRemoteDependencySearch(repo: MavenRepositorySource, query: String) {
+        remoteQueryJob?.cancel()
+        isQueryingRemoteDeps = true
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        remoteQueryJob = viewModelScope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                dependencyCatalog.queryRepositoryWithRemoteIndex(repo, query)
+            }
+            remoteCatalogItems = merged
+            isQueryingRemoteDeps = false
+            syncState(computeCompletions = false, forceCompletions = false)
+        }
+    }
+
+    fun toggleDependency(item: DependencyArtifactItem, checked: Boolean) {
+        if (!storageModule.hasActiveProject()) return
+        val buildGradlePath = "app/build.gradle"
+        val openBuildGradleTab = tabManager.tabsSnapshot.find { it.id == buildGradlePath }
+        val currentContent = openBuildGradleTab?.content ?: storageModule.readFile(buildGradlePath)
+        val updatedContent = dependencyPatcher.setDependencyChecked(currentContent, item, checked)
+        storageModule.writeFile(buildGradlePath, updatedContent)
+
+        if (openBuildGradleTab != null) {
+            val previousActiveId = tabManager.activeTabId
+            tabManager.selectTab(buildGradlePath)
+            tabManager.updateActiveBuffer(
+                updatedContent,
+                openBuildGradleTab.cursorIndex.coerceIn(0, updatedContent.length)
+            )
+            tabManager.markTabSaved(buildGradlePath)
+            if (previousActiveId.isNotEmpty() && previousActiveId != buildGradlePath) {
+                tabManager.selectTab(previousActiveId)
+            }
+        }
+
+        transientBanner = if (checked) {
+            "Added ${item.coordinate} — downloading classes for autocomplete..."
+        } else {
+            "Removed ${item.moduleKey} from app/build.gradle"
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        if (checked) {
+            val filesDir = getApplication<Application>().filesDir
+            val projectRoot = storageModule.activeProjectRootDir
+            val coordinate = item.coordinate
+            val artifactId = item.artifactId
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val indexedCount = completionEngine.librarySymbolIndexer
+                        .prefetchAndIndexDependency(filesDir, projectRoot, coordinate)
+                    if (indexedCount > 0) {
+                        withContext(Dispatchers.Main) {
+                            transientBanner = "Indexed $indexedCount classes from $artifactId for autocomplete"
+                            _uiState.value = _uiState.value.copy(statusBannerMessage = transientBanner)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    fun openBuildGradleInEditor() {
+        if (!storageModule.hasActiveProject()) return
+        openFileInTab("app/build.gradle")
+    }
+
+    fun setBuildEngine(kind: EngineKind) {
+        BuildEngineManager.getInstance().activeEngineKind = kind
+        transientBanner = "Switched to ${kind.title}"
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun toggleBuildEngine() {
+        val current = BuildEngineManager.getInstance().activeEngineKind
+        val next = if (current == EngineKind.NATIVE_OPENJDK_JNI) {
+            EngineKind.IN_PROCESS_BYTECODE
+        } else {
+            EngineKind.NATIVE_OPENJDK_JNI
+        }
+        setBuildEngine(next)
+    }
+
+    fun saveActiveFile() {
+        val active = tabManager.activeTab ?: return
+        storageModule.writeFile(active.id, active.content)
+        tabManager.markTabSaved(active.id)
+        transientBanner = "Saved ${active.title}"
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun saveAllOpenFiles() {
+        val tabs = tabManager.tabsSnapshot
+        if (tabs.isEmpty()) return
+        for (tab in tabs) {
+            storageModule.writeFile(tab.id, tab.content)
+        }
+        tabManager.markAllTabsSaved()
+        transientBanner = "Saved all ${tabs.size} open file(s)"
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun runProjectBuild() {
+        if (isBuildRunning) return
+        if (!storageModule.hasActiveProject()) {
+            isFileSheetVisible = true
+            currentSheetPage = 0
+            syncState(computeCompletions = false, forceCompletions = false)
+            return
+        }
+
+        for (tab in tabManager.tabsSnapshot) {
+            storageModule.writeFile(tab.id, tab.content)
+        }
+        tabManager.markAllTabsSaved()
+
+        val projectDir = storageModule.activeProjectRootDir ?: return
+        val projName = storageModule.activeProjectName
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        RuntimeTempManager.initAppDirs(filesDir, appContext.cacheDir)
+
+        com.example.core.zsh.ZshManager.currentTerminalViewMode = 0
+        isBuildRunning = true
+        isFileSheetVisible = true
+        currentSheetPage = 1
+
+        val headerEntry = TerminalLogEntry(
+            TerminalLogEntry.LineKind.COMMAND,
+            "=== Building Project '$projName' (gradle assembleDebug) in ${projectDir.absolutePath} ==="
+        )
+        buildLogs = buildLogs + headerEntry
+        buildTranscript = if (buildTranscript.isEmpty()) headerEntry.text else (buildTranscript + "\n" + headerEntry.text)
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val liveLogCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val openJdkManager = OpenJdk25ToolchainManager.getInstance()
+                val gradleManager = GradleToolchainManager.getInstance()
+                val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+
+                if (!openJdkManager.isJdkInstalled(filesDir)) {
+                    val jdkOk = openJdkManager.installOpenJdk25(filesDir, null, liveLogCallback)
+                    if (!jdkOk) {
+                        withContext(Dispatchers.Main) {
+                            isBuildRunning = false
+                            transientBanner = "Build failed: OpenJDK 25 is not installed"
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                if (!gradleManager.isGradleInstalled(filesDir)) {
+                    val gradleOk = gradleManager.installGradle(filesDir, null, liveLogCallback)
+                    if (!gradleOk) {
+                        withContext(Dispatchers.Main) {
+                            isBuildRunning = false
+                            transientBanner = "Build failed: Gradle 9.8.2 is not installed"
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                try {
+                    val sdkDir = sdkManager.getAndroidSdkDir(filesDir)
+                    val localProps = File(projectDir, "local.properties")
+                    if (!localProps.exists()) {
+                        localProps.writeText("sdk.dir=${sdkDir.absolutePath}\n")
+                    }
+                } catch (_: Exception) {
+                }
+
+                val output = gradleManager.executeGradleCommand(
+                    filesDir,
+                    projectDir,
+                    listOf("assembleDebug"),
+                    liveLogCallback
+                )
+
+                val debugApk = File(projectDir, "app/build/outputs/apk/debug/app-debug.apk")
+                val isSuccess = output.exitCode == 0 && debugApk.exists() && debugApk.length() > 0
+
+                completionEngine.librarySymbolIndexer.invalidateGradleCacheLookup()
+                com.example.core.completion.RuntimeClassIntrospector.getInstance()
+                    .indexPlatformAndroidJarIfPresent(filesDir)
+
+                withContext(Dispatchers.Main) {
+                    isBuildRunning = false
+                    if (isSuccess) {
+                        builtApkRelPath = "app/build/outputs/apk/debug/app-debug.apk"
+                        transientBanner = "Build succeeded (${debugApk.length()} bytes)"
+                    } else if (output.exitCode == 0) {
+                        transientBanner = "gradle assembleDebug completed (exit code 0)"
+                    } else {
+                        builtApkRelPath = ""
+                        transientBanner = "Build failed (exit code ${output.exitCode}) — check Build Logs"
+                    }
+                    syncState(computeCompletions = false, forceCompletions = false)
+                    warmUpCompletionIndexAsync()
+                }
+            } catch (e: Exception) {
+                val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Build execution error: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    isBuildRunning = false
+                    buildLogs = buildLogs + errEntry
+                    buildTranscript = buildTranscript + "\n" + errEntry.text
+                    transientBanner = "Build error: ${e.message}"
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            }
+        }
+    }
+
+    fun installOpenJdk25Toolchain(downloadUrl: String? = null, openSheet: Boolean = true) {
+        if (isOpenJdk25Installing) return
+        isOpenJdk25Installing = true
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val success = OpenJdk25ToolchainManager.getInstance().installOpenJdk25(
+                filesDir,
+                downloadUrl,
+                logCallback
+            )
+            withContext(Dispatchers.Main) {
+                isOpenJdk25Installing = false
+                transientBanner = if (success) {
+                    "OpenJDK 25.0.5 (ARM64) installed successfully!"
+                } else {
+                    "Failed to install OpenJDK 25.0.5. Check terminal log."
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun installCurlToolchain(openSheet: Boolean = false) {
+        if (isCurlInstalling) return
+        isCurlInstalling = true
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                com.example.core.zsh.ZshManager.installCurlIfNeeded(appContext) { msg ->
+                    logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[curl] $msg"))
+                }
+            } catch (e: Exception) {
+                logCallback.onLog(
+                    TerminalLogEntry(
+                        TerminalLogEntry.LineKind.STDERR,
+                        "[curl] Failed to install curl: ${e.message}"
+                    )
+                )
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isCurlInstalling = false
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            }
+        }
+    }
+
+    fun installGitToolchain(openSheet: Boolean = false) {
+        if (isGitInstalling) return
+        isGitInstalling = true
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                com.example.core.zsh.ZshManager.installGitIfNeeded(appContext) { msg ->
+                    logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[git] $msg"))
+                }
+            } catch (e: Exception) {
+                logCallback.onLog(
+                    TerminalLogEntry(
+                        TerminalLogEntry.LineKind.STDERR,
+                        "[git] Failed to install git: ${e.message}"
+                    )
+                )
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isGitInstalling = false
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            }
+        }
+    }
+
+    fun runOpenJdk25ValidationSuite() {
+        isFileSheetVisible = true
+        currentSheetPage = 1
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val projectRootDir = storageModule.activeProjectRootDir
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = OpenJdk25ToolchainManager.getInstance().runValidationSuite(
+                filesDir,
+                projectRootDir,
+                logCallback
+            )
+            withContext(Dispatchers.Main) {
+                transientBanner = if (report.allPassed) {
+                    "OpenJDK 25 validation passed (${report.steps.count { it.passed }}/${report.steps.size})"
+                } else {
+                    "OpenJDK 25 validation completed with notes (${report.steps.count { it.passed }}/${report.steps.size})"
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun installGradleToolchain(downloadUrl: String? = null, openSheet: Boolean = true) {
+        if (isGradleInstalling) return
+        isGradleInstalling = true
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val success = GradleToolchainManager.getInstance().installGradle(
+                filesDir,
+                downloadUrl,
+                logCallback
+            )
+            withContext(Dispatchers.Main) {
+                isGradleInstalling = false
+                transientBanner = if (success) {
+                    "Gradle 9.8.2 installed successfully!"
+                } else {
+                    "Failed to install Gradle 9.8.2. Check terminal log."
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun runGradleValidationSuite() {
+        isFileSheetVisible = true
+        currentSheetPage = 1
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val projectRootDir = storageModule.activeProjectRootDir
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = GradleToolchainManager.getInstance().runValidationSuite(
+                filesDir,
+                projectRootDir,
+                logCallback
+            )
+            withContext(Dispatchers.Main) {
+                transientBanner = if (report.allPassed) {
+                    "Gradle 9.8.2 validation passed (${report.steps.count { it.passed }}/${report.steps.size})"
+                } else {
+                    "Gradle 9.8.2 validation completed with notes (${report.steps.count { it.passed }}/${report.steps.size})"
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun installAndroidSdkAndAapt2(openSheet: Boolean = true) {
+        if (isAndroidSdkInstalling || isAapt2Installing) return
+        isAndroidSdkInstalling = true
+        isAapt2Installing = true
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val sdkOk = sdkManager.downloadAndExtractAndroidSdk(filesDir, logCallback)
+            val packagesOk = if (sdkOk) sdkManager.installSdkPackages(filesDir, logCallback) else false
+            val aapt2Ok = sdkManager.downloadAndExtractAapt2(filesDir, logCallback)
+
+            withContext(Dispatchers.Main) {
+                isAndroidSdkInstalling = false
+                isAapt2Installing = false
+                transientBanner = if (sdkOk && packagesOk && aapt2Ok) {
+                    "Android SDK & AAPT2 installed successfully!"
+                } else {
+                    "Android SDK / AAPT2 installation completed with notes. Check terminal log."
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun runApkSmokeTest() {
+        if (isSmokeTestRunning) return
+        isSmokeTestRunning = true
+        isFileSheetVisible = true
+        currentSheetPage = 1
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = sdkManager.runSmokeTestBuild(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                isSmokeTestRunning = false
+                if (result.success && result.apkFile != null) {
+                    builtApkRelPath = ".temp/apk-smoke-test/app/build/outputs/apk/debug/app-debug.apk"
+                    transientBanner = "APK Smoke Test succeeded! app-debug.apk generated."
+                } else {
+                    transientBanner = "APK Smoke Test failed: ${result.message}"
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun runInteractiveShellCommand(rawCommand: String) {
+        val trimmed = rawCommand.trim()
+        if (trimmed.isEmpty()) return
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
+        val currentCwd = storageModule.activeProjectRootDir ?: filesDir
+
+        if (trimmed == "devbin-openjdk25 --validate-all" || trimmed == "validate-openjdk25" || trimmed == "test-openjdk25") {
+            runOpenJdk25ValidationSuite()
+            return
+        }
+
+        if (trimmed == "devbin-openjdk25 --install" || trimmed == "install-openjdk25") {
+            installOpenJdk25Toolchain()
+            return
+        }
+
+        if (trimmed == "devbin-gradle --validate-all" || trimmed == "validate-gradle" || trimmed == "test-gradle") {
+            runGradleValidationSuite()
+            return
+        }
+
+        if (trimmed == "devbin-gradle --install" || trimmed == "install-gradle") {
+            installGradleToolchain()
+            return
+        }
+
+        if (trimmed == "devbin-android-sdk --install" || trimmed == "install-android-sdk") {
+            installAndroidSdkAndAapt2()
+            return
+        }
+
+        if (trimmed == "devbin-smoke-test" || trimmed == "smoke-test" || trimmed == "run-smoke-test") {
+            runApkSmokeTest()
+            return
+        }
+
+        val cmdEntry = TerminalLogEntry(TerminalLogEntry.LineKind.COMMAND, "$ " + trimmed)
+        buildLogs = buildLogs + cmdEntry
+        buildTranscript = if (buildTranscript.isEmpty()) cmdEntry.text else (buildTranscript + "\n" + cmdEntry.text)
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                buildLogs = buildLogs + entry
+                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+                _uiState.value = _uiState.value.copy(
+                    terminalLogs = buildLogs,
+                    terminalTranscript = buildTranscript
+                )
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val openJdkManager = OpenJdk25ToolchainManager.getInstance()
+                val gradleManager = GradleToolchainManager.getInstance()
+                val javaHome = openJdkManager.getJavaHome(filesDir)
+
+                if ((trimmed.startsWith("java") || trimmed.startsWith("javac") || trimmed.startsWith("jar") || trimmed.startsWith("jshell"))
+                        && !openJdkManager.isJdkInstalled(filesDir)) {
+                    val installed = openJdkManager.installOpenJdk25(filesDir, null, logCallback)
+                    if (!installed) {
+                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': OpenJDK 25.0.5 installation failed.")
+                        withContext(Dispatchers.Main) {
+                            buildLogs = buildLogs + failEntry
+                            buildTranscript = buildTranscript + "\n" + failEntry.text
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                if ((trimmed.startsWith("gradle") || trimmed.startsWith("./gradlew") || trimmed.startsWith("gradlew"))
+                        && !gradleManager.isGradleInstalled(filesDir)) {
+                    val installed = gradleManager.installGradle(filesDir, null, logCallback)
+                    if (!installed) {
+                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': Gradle 9.8.2 installation failed.")
+                        withContext(Dispatchers.Main) {
+                            buildLogs = buildLogs + failEntry
+                            buildTranscript = buildTranscript + "\n" + failEntry.text
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                if (trimmed == "gradle" || trimmed.startsWith("gradle ")) {
+                    val rawArgs = if (trimmed == "gradle") {
+                        emptyList()
+                    } else {
+                        trimmed.substring(7).trim().split("\\s+".toRegex()).filter { it.isNotEmpty() }
+                    }
+                    if (storageModule.hasActiveProject()) {
+                        withContext(Dispatchers.Main) {
+                            for (tab in tabManager.tabsSnapshot) {
+                                storageModule.writeFile(tab.id, tab.content)
+                            }
+                            tabManager.markAllTabsSaved()
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        try {
+                            val sdkDir = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance().getAndroidSdkDir(filesDir)
+                            val localProps = File(currentCwd, "local.properties")
+                            if (!localProps.exists()) {
+                                localProps.writeText("sdk.dir=${sdkDir.absolutePath}\n")
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    val output = gradleManager.executeGradleCommand(filesDir, currentCwd, rawArgs, logCallback)
+                    withContext(Dispatchers.Main) {
+                        if (output.exitCode == 0 && storageModule.hasActiveProject()) {
+                            val debugApk = File(currentCwd, "app/build/outputs/apk/debug/app-debug.apk")
+                            if (debugApk.exists() && debugApk.length() > 0) {
+                                builtApkRelPath = "app/build/outputs/apk/debug/app-debug.apk"
+                            }
+                        }
+                        syncState(computeCompletions = false, forceCompletions = false)
+                    }
+                    return@launch
+                }
+
+                if (trimmed.startsWith("cd ")) {
+                    val targetPath = trimmed.substring(3).trim()
+                    val newDir = if (targetPath.startsWith("/")) File(targetPath) else File(currentCwd, targetPath)
+                    val canonicalDir = newDir.canonicalFile
+                    val outEntry = if (canonicalDir.exists() && canonicalDir.isDirectory) {
+                        TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[cwd] " + canonicalDir.absolutePath)
+                    } else {
+                        TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "cd: no such file or directory: $targetPath")
+                    }
+                    withContext(Dispatchers.Main) {
+                        buildLogs = buildLogs + outEntry
+                        buildTranscript = buildTranscript + "\n" + outEntry.text
+                        syncState(computeCompletions = false, forceCompletions = false)
+                    }
+                    return@launch
+                }
+
+                if ((trimmed == "curl" || trimmed.startsWith("curl "))
+                        && !com.example.core.zsh.ZshManager.isCurlInstalled(filesDir)) {
+                    try {
+                        com.example.core.zsh.ZshManager.installCurlIfNeeded(appContext) { msg ->
+                            logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[curl] $msg"))
+                        }
+                    } catch (e: Exception) {
+                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': curl installation failed (${e.message}).")
+                        withContext(Dispatchers.Main) {
+                            buildLogs = buildLogs + failEntry
+                            buildTranscript = buildTranscript + "\n" + failEntry.text
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                if ((trimmed == "git" || trimmed.startsWith("git "))
+                        && !com.example.core.zsh.ZshManager.isGitInstalled(filesDir)) {
+                    try {
+                        com.example.core.zsh.ZshManager.installGitIfNeeded(appContext) { msg ->
+                            logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[git] $msg"))
+                        }
+                    } catch (e: Exception) {
+                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': git installation failed (${e.message}).")
+                        withContext(Dispatchers.Main) {
+                            buildLogs = buildLogs + failEntry
+                            buildTranscript = buildTranscript + "\n" + failEntry.text
+                            syncState(computeCompletions = false, forceCompletions = false)
+                        }
+                        return@launch
+                    }
+                }
+
+                val customEnv = HashMap<String, String>()
+                if (!openJdkManager.isJdkInstalled(filesDir)) {
+                    val virtualPrefix = File(filesDir, "usr")
+                    val virtualBin = File(virtualPrefix, "bin")
+                    val virtualLib = File(virtualPrefix, "lib")
+                    val virtualJvm = File(virtualLib, "jvm/java-17-openjdk")
+                    val virtualJvmBin = File(virtualJvm, "bin")
+                    customEnv["PREFIX"] = virtualPrefix.absolutePath
+                    customEnv["TERMUX_PREFIX"] = virtualPrefix.absolutePath
+                    customEnv["JAVA_HOME"] = virtualJvm.absolutePath
+                    customEnv["PATH"] = virtualJvmBin.absolutePath + ":" + virtualBin.absolutePath
+                    customEnv["LD_LIBRARY_PATH"] = nativeDir.absolutePath + ":" + virtualLib.absolutePath + ":" + File(virtualJvm, "lib").absolutePath + ":" + File(virtualJvm, "lib/server").absolutePath
+                }
+
+                val pb = ToolchainProcessBuilder.create(currentCwd, customEnv, "/system/bin/sh", "-c", trimmed)
+                pb.redirectErrorStream(true)
+
+                val process = pb.start()
+                val reader = java.io.BufferedReader(java.io.InputStreamReader(process.inputStream))
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val ln = line ?: ""
+                    val entry = TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, ln)
+                    withContext(Dispatchers.Main) {
+                        buildLogs = buildLogs + entry
+                        buildTranscript = buildTranscript + "\n" + ln
+                        syncState(computeCompletions = false, forceCompletions = false)
+                    }
+                }
+                val exitCode = process.waitFor()
+                val exitEntry = TerminalLogEntry(
+                    if (exitCode == 0) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
+                    "[Process exited with code $exitCode]"
+                )
+                withContext(Dispatchers.Main) {
+                    buildLogs = buildLogs + exitEntry
+                    buildTranscript = buildTranscript + "\n" + exitEntry.text
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            } catch (e: Exception) {
+                val errEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Error executing command: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    buildLogs = buildLogs + errEntry
+                    buildTranscript = buildTranscript + "\n" + errEntry.text
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            }
+        }
+    }
+
+    fun openApkOutputFolder() {
+        if (!storageModule.hasActiveProject()) return
+        val folderPath = if (builtApkRelPath.isNotEmpty()) {
+            PrivateProjectStorageModule.extractParentPath(builtApkRelPath)
+        } else {
+            ApkInstallModule.DEFAULT_APK_OUTPUT_FOLDER
+        }
+        currentDirectoryPath = folderPath
+        currentSearchQuery = ""
+        currentSheetPage = 0
+        isFileSheetVisible = true
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun promptInstallApk(apkRelativePath: String) {
+        launchSystemInstaller(apkRelativePath)
+    }
+
+    fun launchSystemInstaller(apkRelativePath: String) {
+        val projectRoot = storageModule.activeProjectRootDir ?: return
+        pendingApkInstallInfo = null
+        apkInstaller.launchSystemPackageInstaller(
+            getApplication(),
+            projectRoot,
+            apkRelativePath
+        )
+        transientBanner = null
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun dismissApkInstallDialog() {
+        pendingApkInstallInfo = null
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun enterDirectory(relativeDirPath: String) {
+        currentDirectoryPath = PrivateProjectStorageModule.normalizeRelativePath(relativeDirPath)
+        currentSearchQuery = ""
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun navigateUpDirectory() {
+        currentDirectoryPath = PrivateProjectStorageModule.extractParentPath(currentDirectoryPath)
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun onSheetPageChanged(page: Int) {
+        currentSheetPage = page.coerceIn(0, 2)
+        _uiState.value = _uiState.value.copy(activeSheetPage = currentSheetPage)
+    }
+
+    fun onPinchZoom(pinchFactor: Float) {
+        val nextScale = zoomController.applyFactor(currentZoomScale, pinchFactor)
+        if (nextScale != currentZoomScale) {
+            currentZoomScale = nextScale
+            _uiState.value = _uiState.value.copy(
+                editorZoomScale = currentZoomScale,
+                editorZoomPercent = zoomController.toPercentage(currentZoomScale)
+            )
+        }
+    }
+
+    fun resetEditorZoom() {
+        currentZoomScale = zoomController.reset()
+        transientBanner = "Editor zoom reset to 100%"
+        _uiState.value = _uiState.value.copy(
+            editorZoomScale = currentZoomScale,
+            editorZoomPercent = zoomController.toPercentage(currentZoomScale),
+            statusBannerMessage = transientBanner
+        )
+    }
+
+    fun openFileInTab(path: String) {
+        val node = storageModule.getNode(path) ?: return
+        if (node.isDirectory) {
+            enterDirectory(node.path)
+            return
+        }
+        if (node.extension.equals("apk", ignoreCase = true)) {
+            launchSystemInstaller(node.path)
+            return
+        }
+        val previousActive = tabManager.activeTab
+        if (previousActive != null && previousActive.isModified && storageModule.hasActiveProject()) {
+            storageModule.writeFile(previousActive.id, previousActive.content)
+            tabManager.markTabSaved(previousActive.id)
+        }
+        val content = storageModule.readFile(node.path)
+        tabManager.openOrSelectTab(node.path, node.name, node.extension, content)
+        completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
+        storageModule.setLastOpenFileRelativePath(node.path)
+        isFileSheetVisible = false
+        transientBanner = null
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun selectTab(tabId: String) {
+        val previousActive = tabManager.activeTab
+        if (previousActive != null && previousActive.isModified && storageModule.hasActiveProject()) {
+            storageModule.writeFile(previousActive.id, previousActive.content)
+            tabManager.markTabSaved(previousActive.id)
+        }
+        tabManager.selectTab(tabId)
+        storageModule.setLastOpenFileRelativePath(tabId)
+        transientBanner = null
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun closeTab(tabId: String) {
+        tabManager.closeTab(tabId)
+        storageModule.setLastOpenFileRelativePath(tabManager.activeTabId)
+        transientBanner = null
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun onCodeAndCursorEdited(newText: String, newCursorIndex: Int) {
+        val active = tabManager.activeTab ?: return
+        val oldText = active.content
+        val oldCursor = active.cursorIndex
+        val textChanged = oldText != newText
+        if (textChanged) {
+            val adjusted = sourceFormatter.applySmartTypingAdjustments(
+                oldText,
+                oldCursor,
+                oldCursor,
+                newText,
+                newCursorIndex,
+                active.id
+            )
+            tabManager.updateActiveBuffer(adjusted.text, adjusted.cursorIndex)
+            transientBanner = null
+        } else {
+            tabManager.updateActiveBuffer(newText, newCursorIndex)
+        }
+        syncEditorTypingStateAsync(computeCompletions = textChanged, forceCompletions = false)
+    }
+
+    fun insertSymbolOrSnippet(symbolText: String) {
+        val active = tabManager.activeTab ?: return
+        val currentText = active.content
+        val safeCursor = active.cursorIndex.coerceIn(0, currentText.length)
+
+        val effectiveSymbol = if (symbolText == "    ") {
+            FormatConfig.detectFromSource(currentText, active.id).indentUnit
+        } else {
+            symbolText
+        }
+
+        val autoPair = when (effectiveSymbol) {
+            "{" -> "{}" to 1
+            "(" -> "()" to 1
+            "[" -> "[]" to 1
+            "\"" -> "\"\"" to 1
+            else -> effectiveSymbol to effectiveSymbol.length
+        }
+
+        val rawUpdatedText = StringBuilder(currentText)
+            .insert(safeCursor, autoPair.first)
+            .toString()
+        val rawNextCursor = safeCursor + autoPair.second
+
+        val adjusted = if (effectiveSymbol == "}") {
+            sourceFormatter.applySmartTypingAdjustments(
+                currentText,
+                safeCursor,
+                safeCursor,
+                rawUpdatedText,
+                rawNextCursor,
+                active.id
+            )
+        } else {
+            JavaSourceFormatter.EditTransformResult(rawUpdatedText, rawNextCursor, false)
+        }
+
+        tabManager.updateActiveBuffer(adjusted.text, adjusted.cursorIndex)
+        syncEditorTypingStateAsync(computeCompletions = symbolText == ".", forceCompletions = symbolText == ".")
+    }
+
+    fun formatActiveJavaSource() {
+        val active = tabManager.activeTab ?: return
+        val detectedConfig = FormatConfig.detectFromSource(active.content, active.id)
+        val result = sourceFormatter.formatWithCursor(
+            active.content,
+            active.cursorIndex,
+            active.id,
+            detectedConfig
+        )
+        tabManager.updateActiveBuffer(result.formattedText, result.updatedCursorIndex)
+        transientBanner = "Formatted ${active.title}"
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun triggerCodeCompletion() {
+        if (tabManager.activeTab == null) return
+        syncEditorTypingStateAsync(computeCompletions = true, forceCompletions = true)
+    }
+
+    fun acceptCompletionCandidate(candidate: CompletionCandidate) {
+        completionAnalysisJob?.cancel()
+        val active = tabManager.activeTab ?: return
+        val currentText = active.content
+        val safeCursor = active.cursorIndex.coerceIn(0, currentText.length)
+        val prefixCtx = completionEngine.extractPrefix(currentText, safeCursor)
+        val replaceStart = prefixCtx.tokenStartIndex.coerceIn(0, safeCursor)
+
+        val updatedText = StringBuilder(currentText)
+            .replace(replaceStart, safeCursor, candidate.insertText)
+            .toString()
+
+        val rawEndCursor = replaceStart + candidate.insertText.length
+        val initialCursor = (rawEndCursor - candidate.cursorOffsetFromEnd).coerceIn(0, updatedText.length)
+
+        val autoImportResult = if (active.extension.equals("java", ignoreCase = true) && candidate.hasRequiredImport()) {
+            autoImportModule.ensureImported(updatedText, initialCursor, candidate.requiredImportFqcn)
+        } else {
+            JavaAutoImportModule.AutoImportResult(updatedText, initialCursor, false, "")
+        }
+
+        tabManager.updateActiveBuffer(autoImportResult.sourceCode, autoImportResult.cursorOffset)
+        if (autoImportResult.isImportAdded) {
+            transientBanner = "Auto-imported ${autoImportResult.importedFqcn}"
+        }
+        syncEditorTypingStateAsync(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun dismissCompletion() {
+        completionAnalysisJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            completionPrefix = "",
+            completionCandidates = emptyList()
+        )
+    }
+
+    private fun warmUpCompletionIndexAsync() {
+        val filesDir = getApplication<Application>().filesDir
+        val projectRoot = storageModule.activeProjectRootDir
+        val enabledDeps = _uiState.value.enabledDependencyKeys
+        val buildGradleContent = if (storageModule.hasActiveProject()) {
+            tabManager.tabsSnapshot.find { it.id == "app/build.gradle" }?.content
+                ?: storageModule.readFile("app/build.gradle")
+        } else {
+            ""
+        }
+        val enabledCoordinates = dependencyPatcher.parseEnabledCoordinates(buildGradleContent)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                com.example.core.completion.RuntimeClassIntrospector.getInstance().getDiscoverableClassCandidates()
+                com.example.core.completion.RuntimeClassIntrospector.getInstance().indexPlatformAndroidJarIfPresent(filesDir)
+                completionEngine.librarySymbolIndexer.scanAvailableLibrarySymbols(projectRoot, enabledDeps)
+                for (coord in enabledCoordinates) {
+                    completionEngine.librarySymbolIndexer.prefetchAndIndexDependency(filesDir, projectRoot, coord)
+                }
+                completionEngine.librarySymbolIndexer.scanAvailableLibrarySymbols(projectRoot, enabledDeps)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun syncEditorTypingStateAsync(computeCompletions: Boolean, forceCompletions: Boolean) {
+        val active = tabManager.activeTab ?: return
+        val content = active.content
+        val cursor = active.cursorIndex
+        val tabId = active.id
+        val projectRoot = storageModule.activeProjectRootDir
+        val enabledDeps = _uiState.value.enabledDependencyKeys
+
+        val openTabsSnapshot = tabManager.tabsSnapshot
+
+        // 1. Immediately update UI text and cursor on the main thread with zero disk I/O
+        _uiState.value = _uiState.value.copy(
+            openTabs = openTabsSnapshot,
+            activeTabId = tabManager.activeTabId,
+            activeFileName = active.title,
+            activeCodeContent = content,
+            activeCursorIndex = cursor,
+            canUndo = tabManager.canUndoActive(),
+            canRedo = tabManager.canRedoActive(),
+            statusBannerMessage = transientBanner,
+            completionPrefix = if (!computeCompletions && !forceCompletions) "" else _uiState.value.completionPrefix,
+            completionCandidates = if (!computeCompletions && !forceCompletions) emptyList() else _uiState.value.completionCandidates
+        )
+
+        // 2. Compute AST analysis and dynamic code completion off the main thread
+        completionAnalysisJob?.cancel()
+        completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
+            for (tab in openTabsSnapshot) {
+                if (tab.extension.equals("java", ignoreCase = true) || tab.id.endsWith(".java")) {
+                    completionEngine.librarySymbolIndexer.updateInMemorySource(tab.id, tab.content)
+                }
+            }
+
+            val snapshot = codeAnalyzer.analyze(content)
+            val cursorLine = content.take(cursor.coerceIn(0, content.length)).count { it == '\n' } + 1
+            val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
+
+            val (prefix, candidates) = if (computeCompletions || forceCompletions) {
+                val ctx = completionEngine.extractPrefix(content, cursor)
+                val list = completionEngine.suggest(
+                    content,
+                    cursor,
+                    snapshot.symbols,
+                    projectRoot,
+                    enabledDeps,
+                    forceCompletions
+                )
+                val displayPrefix = if (ctx.prefix.isNotEmpty()) {
+                    ctx.prefix
+                } else if (ctx.receiver.isNotEmpty()) {
+                    ctx.receiver + "."
+                } else {
+                    ""
+                }
+                displayPrefix to list
+            } else {
+                "" to emptyList()
+            }
+
+            withContext(Dispatchers.Main) {
+                val latestActive = tabManager.activeTab
+                if (latestActive != null && latestActive.id == tabId && latestActive.content == content) {
+                    _uiState.value = _uiState.value.copy(
+                        analysisSnapshot = snapshot,
+                        scopeBreadcrumb = breadcrumb,
+                        completionPrefix = prefix,
+                        completionCandidates = candidates
+                    )
+                }
+            }
+        }
+    }
+
+    fun undo() {
+        if (tabManager.undoActive()) {
+            transientBanner = "Undid last edit"
+            syncState(computeCompletions = false, forceCompletions = false)
+        }
+    }
+
+    fun redo() {
+        if (tabManager.redoActive()) {
+            transientBanner = "Redid edit"
+            syncState(computeCompletions = false, forceCompletions = false)
+        }
+    }
+
+    fun setFileManagerOpen(open: Boolean, page: Int = 0) {
+        isFileSheetVisible = open
+        if (open) {
+            currentSheetPage = page.coerceIn(0, 2)
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun updateFileSearchQuery(query: String) {
+        currentSearchQuery = query
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun createNewJavaFile(rawFileName: String) {
+        if (!storageModule.hasActiveProject()) return
+        val sanitized = rawFileName.trim().replace(" ", "")
+        if (sanitized.isEmpty()) return
+        val pkg = storageModule.activePackageName.ifEmpty { "com.devbin.app" }
+        val pkgDir = pkg.replace('.', '/')
+        val fileName = if (sanitized.contains(".")) sanitized else "$sanitized.java"
+        val className = fileName.substringBeforeLast(".")
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+        val targetFolder = if (currentDirectoryPath.isNotEmpty()) {
+            currentDirectoryPath
+        } else {
+            "app/src/main/java/$pkgDir"
+        }
+        val fullPath = "$targetFolder/$fileName"
+
+        val templateContent = if (fileName.endsWith(".java")) {
+            "package $pkg;\n\n" +
+                "public class $className {\n\n" +
+                "    public $className() {\n" +
+                "    }\n" +
+                "}\n"
+        } else {
+            "// $fileName\n"
+        }
+
+        storageModule.writeFile(fullPath, templateContent)
+        currentDirectoryPath = targetFolder
+        openFileInTab(fullPath)
+    }
+
+    fun deleteFile(path: String) {
+        tabManager.closeTab(path)
+        storageModule.deletePath(path)
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    private fun syncState(computeCompletions: Boolean, forceCompletions: Boolean) {
+        val active = tabManager.activeTab
+        val content = active?.content.orEmpty()
+        val cursor = active?.cursorIndex ?: 0
+
+        val snapshot = codeAnalyzer.analyze(content)
+        val cursorLine = content.take(cursor.coerceIn(0, content.length)).count { it == '\n' } + 1
+        val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
+
+        val buildGradleContent = if (storageModule.hasActiveProject()) {
+            tabManager.tabsSnapshot.find { it.id == "app/build.gradle" }?.content
+                ?: storageModule.readFile("app/build.gradle")
+        } else {
+            ""
+        }
+        val enabledDepKeys = dependencyPatcher.parseEnabledModuleKeys(buildGradleContent)
+        val availableDeps = remoteCatalogItems
+            ?: dependencyCatalog.getCatalogForRepository(selectedRepo, depSearchQuery)
+
+        val (prefix, candidates) = if (active != null && (computeCompletions || forceCompletions)) {
+            val ctx = completionEngine.extractPrefix(content, cursor)
+            val list = completionEngine.suggest(
+                content,
+                cursor,
+                snapshot.symbols,
+                storageModule.activeProjectRootDir,
+                enabledDepKeys,
+                forceCompletions
+            )
+            ctx.prefix to list
+        } else {
+            "" to emptyList()
+        }
+
+        val directNodes = storageModule.listDirectChildren(currentDirectoryPath, currentSearchQuery)
+
+        _uiState.value = DevBinWorkspaceUiState(
+            hasActiveProject = storageModule.hasActiveProject(),
+            currentProjectName = storageModule.activeProjectName,
+            currentPackageName = storageModule.activePackageName,
+            currentDirectoryPath = currentDirectoryPath,
+            openTabs = tabManager.tabsSnapshot,
+            activeTabId = tabManager.activeTabId,
+            activeFileName = active?.title.orEmpty(),
+            activeCodeContent = content,
+            activeCursorIndex = cursor,
+            editorZoomScale = currentZoomScale,
+            editorZoomPercent = zoomController.toPercentage(currentZoomScale),
+            canUndo = tabManager.canUndoActive(),
+            canRedo = tabManager.canRedoActive(),
+            analysisSnapshot = snapshot,
+            scopeBreadcrumb = breadcrumb,
+            completionPrefix = prefix,
+            completionCandidates = candidates,
+            directoryNodes = directNodes,
+            fileSearchQuery = currentSearchQuery,
+            isFileManagerOpen = isFileSheetVisible,
+            activeSheetPage = currentSheetPage,
+            isBuilding = isBuildRunning,
+            terminalLogs = buildLogs,
+            terminalTranscript = buildTranscript,
+            builtApkRelativePath = builtApkRelPath,
+            selectedApkForInstall = pendingApkInstallInfo,
+            selectedRepository = selectedRepo,
+            availableDependencies = availableDeps,
+            enabledDependencyKeys = enabledDepKeys,
+            dependencySearchQuery = depSearchQuery,
+            isQueryingRemoteDependencies = isQueryingRemoteDeps,
+            activeEngineKind = BuildEngineManager.getInstance().activeEngineKind,
+            statusBannerMessage = transientBanner,
+            isOpenJdk25Installed = OpenJdk25ToolchainManager.getInstance().isJdkInstalled(getApplication<Application>().filesDir),
+            isOpenJdk25Installing = isOpenJdk25Installing,
+            isGradleInstalled = GradleToolchainManager.getInstance().isGradleInstalled(getApplication<Application>().filesDir),
+            isGradleInstalling = isGradleInstalling,
+            gradleStatusText = GradleToolchainManager.getInstance().inspectInstallationStatus(getApplication<Application>().filesDir).details,
+            isAndroidSdkInstalled = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance().isAndroidSdkInstalled(getApplication<Application>().filesDir),
+            isAndroidSdkInstalling = isAndroidSdkInstalling,
+            isAapt2Installed = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance().isAapt2Installed(getApplication<Application>().filesDir),
+            isAapt2Installing = isAapt2Installing,
+            isSmokeTestRunning = isSmokeTestRunning,
+            activeScreen = currentScreen,
+            toolchainSettings = currentToolchainSettings
+        )
+    }
+
+    fun openSettingsScreen() {
+        currentToolchainSettings = ToolchainSettingsManager.getInstance().load(getApplication<Application>().filesDir)
+        currentScreen = DevBinActiveScreen.SETTINGS
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun openGradleSettingsScreen() {
+        currentToolchainSettings = ToolchainSettingsManager.getInstance().load(getApplication<Application>().filesDir)
+        currentScreen = DevBinActiveScreen.GRADLE_SETTINGS
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun openJavaSettingsScreen() {
+        currentToolchainSettings = ToolchainSettingsManager.getInstance().load(getApplication<Application>().filesDir)
+        currentScreen = DevBinActiveScreen.JAVA_SETTINGS
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun navigateBackFromSettings() {
+        currentScreen = when (currentScreen) {
+            DevBinActiveScreen.GRADLE_SETTINGS -> DevBinActiveScreen.SETTINGS
+            DevBinActiveScreen.JAVA_SETTINGS -> DevBinActiveScreen.SETTINGS
+            DevBinActiveScreen.SETTINGS -> DevBinActiveScreen.WORKSPACE
+            DevBinActiveScreen.WORKSPACE -> DevBinActiveScreen.WORKSPACE
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun updateGradleDaemonEnabled(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                enabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateGradleBuildCacheEnabled(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                enabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateGradleConfigCacheEnabled(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                enabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateGradleParallelEnabled(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                enabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateGradleOfflineMode(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                enabled,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateGradleStacktraceEnabled(enabled: Boolean) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                enabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateJavaMaxHeapMb(maxHeapMb: Int) {
+        val current = currentToolchainSettings
+        val adjustedInitial = current.javaInitialHeapMb.coerceAtMost(maxHeapMb)
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                maxHeapMb,
+                adjustedInitial,
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateJavaInitialHeapMb(initialHeapMb: Int) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                initialHeapMb.coerceAtMost(current.javaMaxHeapMb),
+                current.javaMetaspaceMb
+            )
+        )
+    }
+
+    fun updateJavaMetaspaceMb(metaspaceMb: Int) {
+        val current = currentToolchainSettings
+        applyNewToolchainSettings(
+            ToolchainSettingsManager.ToolchainSettings(
+                current.gradleDaemonEnabled,
+                current.gradleBuildCacheEnabled,
+                current.gradleConfigCacheEnabled,
+                current.gradleParallelEnabled,
+                current.gradleOfflineMode,
+                current.gradleStacktraceEnabled,
+                current.javaMaxHeapMb,
+                current.javaInitialHeapMb,
+                metaspaceMb
+            )
+        )
+    }
+
+    fun resetToolchainSettingsToDefaults() {
+        applyNewToolchainSettings(ToolchainSettingsManager.ToolchainSettings.defaults())
+    }
+
+    private fun applyNewToolchainSettings(updated: ToolchainSettingsManager.ToolchainSettings) {
+        val filesDir = getApplication<Application>().filesDir
+        ToolchainSettingsManager.getInstance().save(filesDir, updated)
+        currentToolchainSettings = ToolchainSettingsManager.getInstance().load(filesDir)
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val gradleMgr = GradleToolchainManager.getInstance()
+            gradleMgr.setupGradleUserHome(gradleMgr.getGradleUserHome(filesDir))
+            gradleMgr.inspectInstallationStatus(filesDir)
+            if (ZshManager.isZshInstalled(filesDir)) {
+                ZshManager.ensureUserHomeConfigured(filesDir)
+            }
+        }
+    }
+}
