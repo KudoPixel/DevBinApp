@@ -1,32 +1,119 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="160"
+    android:viewportHeight="160">
 
-    <!-- Square purple background -->
-    <path
-        android:fillColor="#7C3AED"
-        android:pathData="M0,0h108v108h-108z" />
+    <!-- Full-bleed background gradient -->
+    <path android:pathData="M0,0h160v160h-160z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="96"
+                android:endY="160">
+                <item android:offset="0" android:color="#FF1C2140" />
+                <item android:offset="1" android:color="#FF05060D" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Subtle drop shadow behind the central linear vector pen & closing bracket -->
-    <path
-        android:fillColor="#36000000"
-        android:fillType="evenOdd"
-        android:pathData="M32.2,35.5 C32.2,31.1 35.8,27.5 40.2,27.5 L42.2,27.5 C46.6,27.5 50.2,31.1 50.2,35.5 L50.2,69.5 L41.2,85.5 L32.2,69.5 Z M36.4,35 C36.4,33.1 38,31.7 40,31.7 L42.4,31.7 C44.4,31.7 46,33.1 46,35 L46,38.5 L36.4,38.5 Z M36.4,42.5 L39.4,42.5 L39.4,67 L36.4,67 Z M43,42.5 L46,42.5 L46,67 L43,67 Z M37,71 L45.4,71 L41.2,78.7 Z" />
-    <path
-        android:fillColor="#36000000"
-        android:pathData="M62.2,27.5 L75.2,27.5 C77.4,27.5 79.2,29.3 79.2,31.5 L79.2,81.5 C79.2,83.7 77.4,85.5 75.2,85.5 L62.2,85.5 C60.8,85.5 59.7,84.4 59.7,83 C59.7,81.6 60.8,80.5 62.2,80.5 L74.2,80.5 L74.2,32.5 L62.2,32.5 C60.8,32.5 59.7,31.4 59.7,30 C59.7,28.6 60.8,27.5 62.2,27.5 Z" />
+    <!-- Soft cyan radial glow -->
+    <path android:pathData="M80,22 A62,62 0 1,1 79.99,22 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="80"
+                android:centerY="84"
+                android:gradientRadius="62">
+                <item android:offset="0" android:color="#665DE6FF" />
+                <item android:offset="1" android:color="#005DE6FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Pure white linear vector pen on the left (fillColor=#FFFFFF, no strokeColor) -->
+    <!-- Left cube face -->
     <path
-        android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M30,33 C30,28.6 33.6,25 38,25 L40,25 C44.4,25 48,28.6 48,33 L48,67 L39,83 L30,67 Z M34.2,32.5 C34.2,30.6 35.8,29.2 37.8,29.2 L40.2,29.2 C42.2,29.2 43.8,30.6 43.8,32.5 L43.8,36 L34.2,36 Z M34.2,40 L37.2,40 L37.2,64.5 L34.2,64.5 Z M40.8,40 L43.8,40 L43.8,64.5 L40.8,64.5 Z M34.8,68.5 L43.2,68.5 L39,76.2 Z" />
+        android:pathData="M40,59 L80,82 L80,128 L40,105 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#59FFFFFF"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40"
+                android:startY="59"
+                android:endX="40"
+                android:endY="128">
+                <item android:offset="0" android:color="#D96F62FF" />
+                <item android:offset="1" android:color="#E62A2484" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Pure white linear vector closing bracket ] on the right with a small gap (fillColor=#FFFFFF, no strokeColor) -->
+    <!-- Right cube face -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M60,25 L73,25 C75.2,25 77,26.8 77,29 L77,79 C77,81.2 75.2,83 73,83 L60,83 C58.6,83 57.5,81.9 57.5,80.5 C57.5,79.1 58.6,78 60,78 L72,78 L72,30 L60,30 C58.6,30 57.5,28.9 57.5,27.5 C57.5,26.1 58.6,25 60,25 Z" />
+        android:pathData="M80,82 L120,59 L120,105 L80,128 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#59FFFFFF"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="80"
+                android:startY="59"
+                android:endX="80"
+                android:endY="128">
+                <item android:offset="0" android:color="#E63B2FB8" />
+                <item android:offset="1" android:color="#F20D0A36" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top cube face -->
+    <path
+        android:pathData="M80,36 L120,59 L80,82 L40,59 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#59FFFFFF"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40"
+                android:startY="36"
+                android:endX="120"
+                android:endY="82">
+                <item android:offset="0" android:color="#F2A6FDFF" />
+                <item android:offset="1" android:color="#CC7B6CF5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top ridge highlight -->
+    <path
+        android:pathData="M42,58 L80,36 L118,58"
+        android:strokeWidth="2.5"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Vertical center spine highlight -->
+    <path
+        android:pathData="M80,82 L80,126"
+        android:strokeWidth="2"
+        android:strokeColor="#B39FFCFF"
+        android:strokeLineCap="round" />
+
+    <!-- Right face isometric '>' prompt chevron -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M94.66,85.57 L109.66,86.95 C110.5,87.02 111,87.67 111,88.67 C111,89.68 110.5,90.9 109.66,91.94 L94.66,110.56 C93.29,112.28 91.42,112.97 90.5,112.12 C89.58,111.27 89.96,109.2 91.34,107.49 L102.59,93.51 L91.34,92.48 C89.96,92.35 89.58,90.7 90.5,88.8 C91.42,86.89 93.29,85.45 94.66,85.57 Z" />
+
+    <!-- Left face isometric '_' underscore bar -->
+    <path
+        android:fillColor="#FF9FFCFF"
+        android:pathData="M52,99.4 L68,108.6 C69.66,109.55 71,111.67 71,113.33 C71,114.98 69.66,115.55 68,114.6 L52,105.4 C50.34,104.45 49,102.33 49,100.67 C49,99.02 50.34,98.45 52,99.4 Z" />
 </vector>

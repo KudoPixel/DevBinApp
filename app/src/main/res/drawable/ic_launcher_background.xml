@@ -1,5 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#7C3AED" />
-</shape>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+
+    <!-- Full-bleed square background (Android OS applies the adaptive icon mask/rounding) -->
+    <path android:pathData="M0,0h160v160h-160z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="96"
+                android:endY="160">
+                <item android:offset="0" android:color="#FF1C2140" />
+                <item android:offset="1" android:color="#FF05060D" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft cyan radial glow centered behind the isometric cube -->
+    <path android:pathData="M80,36 A45,45 0 1,1 79.99,36 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="80"
+                android:centerY="81"
+                android:gradientRadius="45">
+                <item android:offset="0" android:color="#665DE6FF" />
+                <item android:offset="1" android:color="#005DE6FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
