@@ -324,11 +324,20 @@ class ExampleRobolectricTest {
         assertTrue(rootChildren.any { it.name == "app" && it.isDirectory })
         assertTrue(rootChildren.any { it.name == "settings.gradle" && !it.isDirectory })
 
-        // Verify dependency catalog and Gradle dependency patcher
+        // Verify dependency catalog has no hardcoded items initially and Gradle dependency patcher works
         val catalog = MavenRepositoryCatalogModule()
-        val googleItems = catalog.getCatalogForRepository(MavenRepositorySource.GOOGLE_MAVEN, "")
-        assertTrue(googleItems.isNotEmpty())
-        val materialItem = googleItems.first { it.artifactId == "material" }
+        val initialCachedItems = catalog.getCatalogForRepository(MavenRepositorySource.GOOGLE_MAVEN, "")
+        assertTrue(initialCachedItems.isEmpty())
+        val materialItem = com.example.core.dependencies.DependencyArtifactItem(
+            "com.google.android.material",
+            "material",
+            "1.12.0",
+            "material",
+            "",
+            "",
+            "implementation",
+            MavenRepositorySource.GOOGLE_MAVEN
+        )
 
         val patcher = GradleDependencyFilePatcher()
         val initialGradle = storage.readFile("app/build.gradle")

@@ -24,14 +24,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -408,32 +407,61 @@ fun DependencyManagerPage(
             }
         }
 
-        // 4. Library Checkbox List
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .testTag("dependency_catalog_list")
-        ) {
-            items(
-                items = availableDependencies,
-                key = { it.moduleKey },
-                contentType = { "dependency_item" }
-            ) { item ->
-                val isChecked = enabledModuleKeys.contains(item.moduleKey)
-                DependencyItemRow(
-                    item = item,
-                    isChecked = isChecked,
-                    onToggle = { checked -> onToggleDependency(item, checked) }
+        // 4. Library On/Off Toggle List
+        if (availableDependencies.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(24.dp)
+                    .testTag("dependency_catalog_list"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isQueryingRemote) {
+                        "Fetching libraries from ${selectedRepository.hostLabel}…"
+                    } else {
+                        "No libraries found in ${selectedRepository.hostLabel}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = TextMediumContrast,
+                        textAlign = TextAlign.Center
+                    )
                 )
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("dependency_catalog_list")
+            ) {
+                items(
+                    items = availableDependencies,
+                    key = { it.moduleKey },
+                    contentType = { "dependency_item" }
+                ) { item ->
+                    val isChecked = enabledModuleKeys.contains(item.moduleKey)
+                    DependencyItemRow(
+                        item = item,
+                        isChecked = isChecked,
+                        onToggle = { checked -> onToggleDependency(item, checked) }
+                    )
+                }
             }
         }
     }
 }
 
-private val CheckedRowBackground = FlatGreenSurface.copy(alpha = 0.28f)
-private val DependencyRowDividerColor = DarkGrayBorder.copy(alpha = 0.55f)
-private val BadgeCornerShape = RoundedCornerShape(4.dp)
+private val ActiveItemBackground = FlatGreenSurface.copy(alpha = 0.65f)
+private val ActiveItemBorder = FlatGreen.copy(alpha = 0.85f)
+private val ActiveVersionBadgeBackground = FlatGreen.copy(alpha = 0.18f)
+private val ActiveVersionBadgeBorder = FlatGreen.copy(alpha = 0.70f)
+private val InactiveVersionBadgeBorder = FlatPurple.copy(alpha = 0.35f)
+private val ItemCornerShape = RoundedCornerShape(8.dp)
+private val BadgeCornerShape = RoundedCornerShape(6.dp)
 
 @Composable
 private fun DependencyItemRow(
@@ -441,121 +469,63 @@ private fun DependencyItemRow(
     isChecked: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    val rowBg = if (isChecked) CheckedRowBackground else DarkGraySurface
+    val rowBg = if (isChecked) ActiveItemBackground else DarkGrayBackground
+    val rowBorder = if (isChecked) ActiveItemBorder else DarkGrayBorder
+    val badgeBg = if (isChecked) ActiveVersionBadgeBackground else FlatPurpleSurface
+    val badgeBorder = if (isChecked) ActiveVersionBadgeBorder else InactiveVersionBadgeBorder
+
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val labelSmall = MaterialTheme.typography.labelSmall
 
     val titleStyle = remember(bodyMedium, isChecked) {
         bodyMedium.copy(
             color = if (isChecked) FlatGreen else TextHighContrast,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium
         )
     }
-    val versionStyle = remember(labelSmall) {
+    val versionStyle = remember(labelSmall, isChecked) {
         labelSmall.copy(
             fontFamily = JetBrainsMonoFamily,
-            color = FlatPurple,
-            fontSize = 10.sp,
+            color = if (isChecked) FlatGreen else FlatPurple,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
-        )
-    }
-    val categoryStyle = remember(labelSmall) {
-        labelSmall.copy(
-            color = FlatBlue,
-            fontSize = 10.sp
-        )
-    }
-    val descriptionStyle = remember(labelSmall) {
-        labelSmall.copy(
-            color = TextMediumContrast,
-            fontSize = 11.sp
-        )
-    }
-    val gradleStatementStyle = remember(labelSmall, isChecked) {
-        labelSmall.copy(
-            fontFamily = JetBrainsMonoFamily,
-            color = if (isChecked) FlatGreen else TextLowContrast,
-            fontSize = 10.5.sp
         )
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(ItemCornerShape)
             .background(rowBg)
+            .border(width = 1.dp, color = rowBorder, shape = ItemCornerShape)
             .clickable { onToggle(!isChecked) }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp)
             .testTag("dependency_row_${item.artifactId}"),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Checkbox(
-            checked = isChecked,
-            onCheckedChange = onToggle,
-            colors = CheckboxDefaults.colors(
-                checkedColor = FlatGreen,
-                uncheckedColor = TextMediumContrast,
-                checkmarkColor = DarkGrayBackground
-            ),
-            modifier = Modifier.testTag("dependency_checkbox_${item.artifactId}")
+        Text(
+            text = item.displayName,
+            style = titleStyle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = item.displayName,
-                    style = titleStyle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(BadgeCornerShape)
-                        .background(FlatPurpleSurface)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = item.version,
-                        style = versionStyle
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(BadgeCornerShape)
-                        .background(FlatBlueSurface)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = item.category,
-                        style = categoryStyle
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(3.dp))
-
+        Box(
+            modifier = Modifier
+                .clip(BadgeCornerShape)
+                .background(badgeBg)
+                .border(width = 1.dp, color = badgeBorder, shape = BadgeCornerShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
             Text(
-                text = item.description,
-                style = descriptionStyle,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = item.gradleStatement,
-                style = gradleStatementStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = item.version,
+                style = versionStyle,
+                maxLines = 1
             )
         }
     }
-    HorizontalDivider(thickness = 0.5.dp, color = DependencyRowDividerColor)
 }

@@ -177,6 +177,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         syncState(computeCompletions = false, forceCompletions = false)
         warmUpCompletionIndexAsync()
+        triggerRemoteDependencySearch(selectedRepo, depSearchQuery)
 
         val openJdkManager = OpenJdk25ToolchainManager.getInstance()
         val filesDir = application.filesDir
@@ -246,19 +247,19 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectMavenRepository(repository: MavenRepositorySource) {
         selectedRepo = repository
-        remoteCatalogItems = null
+        remoteCatalogItems = dependencyCatalog.getCatalogForRepository(repository, depSearchQuery)
+            .takeIf { it.isNotEmpty() }
         syncState(computeCompletions = false, forceCompletions = false)
-        if (depSearchQuery.trim().length >= 2) {
-            triggerRemoteDependencySearch(repository, depSearchQuery)
-        }
+        triggerRemoteDependencySearch(repository, depSearchQuery)
     }
 
     fun updateDependencySearchQuery(query: String) {
         depSearchQuery = query
         remoteCatalogItems = null
         syncState(computeCompletions = false, forceCompletions = false)
-        if (query.trim().length >= 2) {
-            triggerRemoteDependencySearch(selectedRepo, query)
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || trimmed.length >= 2) {
+            triggerRemoteDependencySearch(selectedRepo, trimmed)
         } else {
             remoteQueryJob?.cancel()
             isQueryingRemoteDeps = false
@@ -1112,6 +1113,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         if (currentSheetPage == clamped && _uiState.value.activeSheetPage == clamped) return
         currentSheetPage = clamped
         _uiState.value = _uiState.value.copy(activeSheetPage = clamped)
+        if (clamped == 2 && remoteCatalogItems.isNullOrEmpty() && !isQueryingRemoteDeps) {
+            triggerRemoteDependencySearch(selectedRepo, depSearchQuery)
+        }
     }
 
     fun onPinchZoom(pinchFactor: Float) {
@@ -1615,8 +1619,30 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             ""
         }
         val enabledDepKeys = dependencyPatcher.parseEnabledModuleKeys(buildGradleContent)
-        val availableDeps = remoteCatalogItems
+        val remoteOrCached = remoteCatalogItems
             ?: dependencyCatalog.getCatalogForRepository(selectedRepo, depSearchQuery)
+        val declaredInBuildGradle = dependencyPatcher.parseDeclaredArtifacts(buildGradleContent, selectedRepo)
+        val availableDeps = if (declaredInBuildGradle.isEmpty()) {
+            remoteOrCached
+        } else {
+            val merged = LinkedHashMap<String, DependencyArtifactItem>()
+            val filter = depSearchQuery.trim().lowercase()
+            for (declared in declaredInBuildGradle) {
+                if (filter.isEmpty() ||
+                    declared.displayName.lowercase().contains(filter) ||
+                    declared.artifactId.lowercase().contains(filter) ||
+                    declared.groupId.lowercase().contains(filter)
+                ) {
+                    merged[declared.moduleKey] = declared
+                }
+            }
+            for (item in remoteOrCached) {
+                if (!merged.containsKey(item.moduleKey)) {
+                    merged[item.moduleKey] = item
+                }
+            }
+            merged.values.toList()
+        }
 
         val (prefix, candidates) = if (active != null && (computeCompletions || forceCompletions)) {
             val ctx = completionEngine.extractPrefix(content, cursor)

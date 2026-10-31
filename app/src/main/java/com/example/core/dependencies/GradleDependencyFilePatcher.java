@@ -1,7 +1,9 @@
 package com.example.core.dependencies;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -14,7 +16,7 @@ import java.util.regex.Pattern;
 public final class GradleDependencyFilePatcher {
 
     private static final Pattern DEPENDENCY_COORDINATE_PATTERN = Pattern.compile(
-            "(?:implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|annotationProcessor)"
+            "(implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|annotationProcessor)"
                     + "\\s*\\(?\\s*['\"]([a-zA-Z0-9._-]+):([a-zA-Z0-9._-]+):([^'\"]+)['\"]\\s*\\)?"
     );
 
@@ -25,8 +27,8 @@ public final class GradleDependencyFilePatcher {
         Set<String> enabled = new LinkedHashSet<>();
         Matcher matcher = DEPENDENCY_COORDINATE_PATTERN.matcher(buildGradleContent);
         while (matcher.find()) {
-            String group = matcher.group(1);
-            String artifact = matcher.group(2);
+            String group = matcher.group(2);
+            String artifact = matcher.group(3);
             if (group != null && artifact != null) {
                 enabled.add(group.trim() + ":" + artifact.trim());
             }
@@ -41,14 +43,44 @@ public final class GradleDependencyFilePatcher {
         Set<String> coordinates = new LinkedHashSet<>();
         Matcher matcher = DEPENDENCY_COORDINATE_PATTERN.matcher(buildGradleContent);
         while (matcher.find()) {
-            String group = matcher.group(1);
-            String artifact = matcher.group(2);
-            String version = matcher.group(3);
+            String group = matcher.group(2);
+            String artifact = matcher.group(3);
+            String version = matcher.group(4);
             if (group != null && artifact != null && version != null) {
                 coordinates.add(group.trim() + ":" + artifact.trim() + ":" + version.trim());
             }
         }
         return Collections.unmodifiableSet(coordinates);
+    }
+
+    public List<DependencyArtifactItem> parseDeclaredArtifacts(
+            String buildGradleContent,
+            MavenRepositorySource repository
+    ) {
+        if (buildGradleContent == null || buildGradleContent.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<DependencyArtifactItem> list = new ArrayList<>();
+        Matcher matcher = DEPENDENCY_COORDINATE_PATTERN.matcher(buildGradleContent);
+        while (matcher.find()) {
+            String scope = matcher.group(1);
+            String group = matcher.group(2);
+            String artifact = matcher.group(3);
+            String version = matcher.group(4);
+            if (group != null && artifact != null && version != null) {
+                list.add(new DependencyArtifactItem(
+                        group.trim(),
+                        artifact.trim(),
+                        version.trim(),
+                        artifact.trim(),
+                        "",
+                        "",
+                        scope != null ? scope.trim() : "implementation",
+                        repository != null ? repository : MavenRepositorySource.GOOGLE_MAVEN
+                ));
+            }
+        }
+        return list;
     }
 
     public boolean isDependencyPresent(String buildGradleContent, DependencyArtifactItem item) {
