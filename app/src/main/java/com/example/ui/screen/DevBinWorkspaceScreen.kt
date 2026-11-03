@@ -111,11 +111,8 @@ fun DevBinWorkspaceScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         // 1. Minimal Standard Top Header Bar with Play Button and Settings Icon
-                        AnimatedVisibility(
-                            visible = isHeaderBarVisible || state.activeTabId.isEmpty(),
-                            enter = expandVertically(expandFrom = Alignment.Top) + slideInVertically(initialOffsetY = { -it }),
-                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + slideOutVertically(targetOffsetY = { -it })
-                        ) {
+                        // Rendered without multi-frame height animation to prevent 30-frame layout thrashing on the weighted editor canvas during scroll
+                        if (isHeaderBarVisible || state.activeTabId.isEmpty()) {
                             DevBinHeaderBar(
                                 projectName = state.currentProjectName,
                                 hasActiveProject = state.hasActiveProject,

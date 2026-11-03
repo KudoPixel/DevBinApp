@@ -147,15 +147,16 @@ private const val BASE_GUTTER_TAG_SP = 9f
 private const val BASE_GUTTER_WIDTH_DP = 56f
 
 /**
- * Maximum number of lines above and below the active cursor line kept inside the live
- * BasicTextField window (at most 2 * 35 + 1 = 71 lines total). All other lines in the
- * document are virtualized via [VirtualizedOffWindowCodeCanvas], guaranteeing O(1)
- * layout and rendering time even on 10,000+ line files.
+ * Maximum number of lines above and below the anchored edit window center kept inside the live
+ * BasicTextField window (at most 2 * 45 + 1 = 91 lines total), with a 22-line hysteresis safe zone
+ * so moving the cursor or tapping nearby lines does not shift the window or re-layout text.
  */
-private const val ACTIVE_EDIT_WINDOW_LINE_RADIUS = 35
+private const val ACTIVE_EDIT_WINDOW_LINE_RADIUS = 45
+private const val ACTIVE_EDIT_WINDOW_HYSTERESIS = 22
 
 /**
- * Fast O(1) line-table index with O(log N) binary search for line/column resolution.
+ * Fast O(1) line-table index with O(log N) binary search for line/column resolution
+ * and zero-allocation per-line String & TokenSpan array caching for 120 FPS scroll rendering.
  */
 private class EditorLineIndex(
     val text: String,
@@ -163,6 +164,8 @@ private class EditorLineIndex(
     val maxLineCharLength: Int
 ) {
     val lineCount: Int get() = lineStarts.size
+    private val cachedLines = arrayOfNulls<String>(lineStarts.size)
+    private val cachedTokens = arrayOfNulls<List<TokenSpan>>(lineStarts.size)
 
     fun lineStart(lineNumber1Based: Int): Int {
         val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
@@ -180,9 +183,29 @@ private class EditorLineIndex(
     }
 
     fun getLineText(lineNumber1Based: Int): String {
-        val start = lineStart(lineNumber1Based)
-        val end = lineEnd(lineNumber1Based)
-        return if (start < end) text.substring(start, end) else ""
+        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
+        val existing = cachedLines[idx]
+        if (existing != null) return existing
+        val start = lineStarts[idx]
+        val end = if (idx + 1 < lineStarts.size) {
+            val nextStart = lineStarts[idx + 1]
+            if (nextStart > 0 && text[nextStart - 1] == '\n') nextStart - 1 else nextStart
+        } else {
+            text.length
+        }
+        val slice = if (start < end) text.substring(start, end) else ""
+        cachedLines[idx] = slice
+        return slice
+    }
+
+    fun getLineTokens(lineNumber1Based: Int, lexer: JavaFastLexer): List<TokenSpan> {
+        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
+        val existing = cachedTokens[idx]
+        if (existing != null) return existing
+        val lineStr = getLineText(lineNumber1Based)
+        val tokens = if (lineStr.isEmpty()) emptyList() else lexer.tokenize(lineStr)
+        cachedTokens[idx] = tokens
+        return tokens
     }
 
     fun lineAndColumnAt(offset: Int): Pair<Int, Int> {
@@ -270,11 +293,14 @@ fun JavaEditorCanvas(
     val horizontalScrollState = rememberScrollState()
     val editorFocusRequester = remember { FocusRequester() }
 
+    val density = LocalDensity.current
     LaunchedEffect(activeTabId, verticalScrollState) {
         if (activeTabId.isEmpty()) {
             onHeaderBarVisibilityChange(true)
             return@LaunchedEffect
         }
+        val hideThresholdPx = with(density) { 64.dp.toPx().toInt().coerceAtLeast(48) }
+        val showThresholdPx = with(density) { 84.dp.toPx().toInt().coerceAtLeast(64) }
         var lastScroll = verticalScrollState.value
         var downAccumulated = 0
         var upAccumulated = 0
@@ -283,7 +309,7 @@ fun JavaEditorCanvas(
             .collect { currentScroll ->
                 val delta = currentScroll - lastScroll
                 lastScroll = currentScroll
-                if (currentScroll <= 12) {
+                if (currentScroll <= 16) {
                     downAccumulated = 0
                     upAccumulated = 0
                     if (!currentlyVisible) {
@@ -293,22 +319,20 @@ fun JavaEditorCanvas(
                 } else if (delta > 0) {
                     downAccumulated += delta
                     upAccumulated = 0
-                    if (downAccumulated >= 24 && currentlyVisible) {
+                    if (downAccumulated >= hideThresholdPx && currentlyVisible) {
                         currentlyVisible = false
                         onHeaderBarVisibilityChange(false)
                     }
                 } else if (delta < 0) {
                     upAccumulated += (-delta)
                     downAccumulated = 0
-                    if (upAccumulated >= 36 && !currentlyVisible) {
+                    if (upAccumulated >= showThresholdPx && !currentlyVisible) {
                         currentlyVisible = true
                         onHeaderBarVisibilityChange(true)
                     }
                 }
             }
     }
-
-    val density = LocalDensity.current
     val scaledCodeFontDp = zoomMetrics.scaleMetric(BASE_CODE_FONT_SP, zoomScale).dp
     val scaledLineRowHeightDp = zoomMetrics.scaleMetric(BASE_LINE_HEIGHT_UNIT, zoomScale).dp
     val scaledGutterFontDp = zoomMetrics.scaleMetric(BASE_GUTTER_FONT_SP, zoomScale).dp
@@ -379,9 +403,25 @@ fun JavaEditorCanvas(
         lineIndex.lineAndColumnAt(fullSelectionStart)
     }
 
-    // Compute bounded 71-line active editing window around currentLine
-    val windowStartLine = (currentLine - ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtLeast(1)
-    val windowEndLine = (currentLine + ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtMost(totalLines)
+    // Hysteresis-anchored active editing window: only shifts when currentLine moves outside
+    // the +-22 line safe zone around windowAnchorLine, preventing window re-slicing and
+    // BasicTextField MultiParagraph re-layout on every 1-line cursor move or tap.
+    var windowAnchorLine by remember(activeTabId) { mutableIntStateOf(1) }
+    val effectiveAnchorLine = if (
+        windowAnchorLine < 1 ||
+        windowAnchorLine > totalLines ||
+        kotlin.math.abs(currentLine - windowAnchorLine) > ACTIVE_EDIT_WINDOW_HYSTERESIS
+    ) {
+        currentLine.coerceIn(1, totalLines)
+    } else {
+        windowAnchorLine
+    }
+    if (windowAnchorLine != effectiveAnchorLine) {
+        windowAnchorLine = effectiveAnchorLine
+    }
+
+    val windowStartLine = (effectiveAnchorLine - ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtLeast(1)
+    val windowEndLine = (effectiveAnchorLine + ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtMost(totalLines)
     val windowStartChar = lineIndex.lineStart(windowStartLine)
     val windowEndChar = lineIndex.lineEnd(windowEndLine)
 
@@ -473,7 +513,11 @@ fun JavaEditorCanvas(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .onSizeChanged { viewportHeightPx = it.height }
+                    .onSizeChanged {
+                        if (viewportHeightPx != it.height) {
+                            viewportHeightPx = it.height
+                        }
+                    }
                     .twoFingerPinchZoom(
                         key = activeTabId,
                         onZoomFactor = onPinchZoom
@@ -491,7 +535,7 @@ fun JavaEditorCanvas(
                         currentLine = currentLine,
                         lineSymbolMap = lineSymbolMap,
                         verticalScrollState = verticalScrollState,
-                        viewportHeightPx = viewportHeightPx,
+                        viewportHeightPxProvider = { viewportHeightPx },
                         gutterWidthDp = scaledGutterWidthDp,
                         lineRowHeightDp = scaledLineRowHeightDp,
                         gutterFontSp = scaledGutterFontSp,
@@ -517,18 +561,22 @@ fun JavaEditorCanvas(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .onSizeChanged { codeViewportWidthPx = it.width }
+                            .onSizeChanged {
+                                if (codeViewportWidthPx != it.width) {
+                                    codeViewportWidthPx = it.width
+                                }
+                            }
                             .horizontalScroll(horizontalScrollState)
                     ) {
                         // Layer 1: Single-node viewport-culled Canvas that draws the active-line highlight
-                        // and renders syntax-highlighted text for all visible lines outside the 71-line edit window
+                        // and renders syntax-highlighted text for all visible lines outside the active edit window
                         VirtualizedOffWindowCodeCanvas(
                             lineIndex = lineIndex,
                             currentLine = currentLine,
                             windowStartLine = windowStartLine,
                             windowEndLine = windowEndLine,
                             verticalScrollState = verticalScrollState,
-                            viewportHeightPx = viewportHeightPx,
+                            viewportHeightPxProvider = { viewportHeightPx },
                             lineRowHeightDp = scaledLineRowHeightDp,
                             codeFontSp = scaledCodeFontSp,
                             minCanvasWidthDp = estimatedContentWidthDp
@@ -876,7 +924,7 @@ private fun VirtualizedOffWindowCodeCanvas(
     windowStartLine: Int,
     windowEndLine: Int,
     verticalScrollState: ScrollState,
-    viewportHeightPx: Int,
+    viewportHeightPxProvider: () -> Int,
     lineRowHeightDp: Dp,
     codeFontSp: TextUnit,
     minCanvasWidthDp: Dp
@@ -888,7 +936,6 @@ private fun VirtualizedOffWindowCodeCanvas(
 
     val activeRowTint = remember { FlatPurpleSurface.copy(alpha = 0.22f) }
     val lexer = remember { JavaFastLexer() }
-    val lineTokenCache = remember { LruCache<String, List<TokenSpan>>(300) }
 
     val defaultTextArgb = remember { TextHighContrast.toArgb() }
     val keywordArgb = remember { FlatPurpleBright.toArgb() }
@@ -916,7 +963,8 @@ private fun VirtualizedOffWindowCodeCanvas(
         val leftPadPx = horizontalPaddingDp.toPx()
         val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
         val scrollY = verticalScrollState.value.toFloat()
-        val effectiveViewportPx = if (viewportHeightPx > 0) viewportHeightPx.toFloat() else 2400f
+        val vpHeightPx = viewportHeightPxProvider()
+        val effectiveViewportPx = if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
 
         // 1. Highlight active cursor row
         val activeRowTopY = topPadPx + (currentLine - 1) * rowHeightPx
@@ -946,11 +994,7 @@ private fun VirtualizedOffWindowCodeCanvas(
             if (lineStr.isEmpty()) continue
 
             val baselineY = topPadPx + (lineNum - 1) * rowHeightPx + baselineOffset
-            var spans = lineTokenCache.get(lineStr)
-            if (spans == null) {
-                spans = lexer.tokenize(lineStr)
-                lineTokenCache.put(lineStr, spans)
-            }
+            val spans = lineIndex.getLineTokens(lineNum, lexer)
 
             for (idx in 0 until spans.size) {
                 val span = spans[idx]
@@ -989,7 +1033,7 @@ private fun VirtualizedEditorGutter(
     currentLine: Int,
     lineSymbolMap: Map<Int, CodeSymbol.Kind>,
     verticalScrollState: ScrollState,
-    viewportHeightPx: Int,
+    viewportHeightPxProvider: () -> Int,
     gutterWidthDp: Dp,
     lineRowHeightDp: Dp,
     gutterFontSp: TextUnit,
@@ -1035,7 +1079,8 @@ private fun VirtualizedEditorGutter(
         val horizPadPx = 6.dp.toPx()
 
         val scrollY = verticalScrollState.value.toFloat()
-        val effectiveViewportPx = if (viewportHeightPx > 0) viewportHeightPx.toFloat() else 2400f
+        val vpHeightPx = viewportHeightPxProvider()
+        val effectiveViewportPx = if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
 
         val firstVisibleLine = (((scrollY - topPadPx) / rowHeightPx).toInt() - 3).coerceIn(1, totalLines)
         val lastVisibleLine = (((scrollY + effectiveViewportPx - topPadPx) / rowHeightPx).toInt() + 4).coerceIn(firstVisibleLine, totalLines)

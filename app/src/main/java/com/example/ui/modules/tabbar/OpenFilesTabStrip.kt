@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,13 +82,17 @@ fun OpenFilesTabStrip(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { tab ->
-                    val isSelected = tab.id == activeTabId
-                    FileTabChip(
-                        tab = tab,
-                        isSelected = isSelected,
-                        onSelect = { onSelectTab(tab.id) },
-                        onClose = { onCloseTab(tab.id) }
-                    )
+                    key(tab.id) {
+                        val isSelected = tab.id == activeTabId
+                        FileTabChip(
+                            title = tab.title,
+                            extension = tab.extension,
+                            isModified = tab.isModified,
+                            isSelected = isSelected,
+                            onSelect = { onSelectTab(tab.id) },
+                            onClose = { onCloseTab(tab.id) }
+                        )
+                    }
                 }
             }
         }
@@ -97,18 +102,20 @@ fun OpenFilesTabStrip(
 
 @Composable
 private fun FileTabChip(
-    tab: TabBufferItem,
+    title: String,
+    extension: String,
+    isModified: Boolean,
     isSelected: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit
 ) {
-    val badgeColor = when (tab.extension) {
+    val badgeColor = when (extension) {
         "java" -> FlatBlue
         "xml" -> FlatPurple
         "c", "h", "cpp" -> FlatGreen
         else -> TextMediumContrast
     }
-    val badgeLabel = when (tab.extension) {
+    val badgeLabel = when (extension) {
         "java" -> "J"
         "xml" -> "X"
         "c", "cpp" -> "C"
@@ -119,7 +126,7 @@ private fun FileTabChip(
         modifier = Modifier
             .background(if (isSelected) DarkGrayBackground else DarkGraySurface)
             .clickable(onClick = onSelect)
-            .testTag("tab_item_${tab.title}")
+            .testTag("tab_item_$title")
     ) {
         Row(
             modifier = Modifier
@@ -149,14 +156,14 @@ private fun FileTabChip(
             Spacer(modifier = Modifier.width(8.dp))
 
             Text(
-                text = tab.title,
+                text = title,
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = if (isSelected) TextHighContrast else TextMediumContrast,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                 )
             )
 
-            if (tab.isModified) {
+            if (isModified) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
@@ -174,12 +181,12 @@ private fun FileTabChip(
                     .size(32.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .clickable(onClick = onClose)
-                    .testTag("close_tab_${tab.title}"),
+                    .testTag("close_tab_$title"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
-                    contentDescription = "Close ${tab.title}",
+                    contentDescription = "Close $title",
                     tint = if (isSelected) TextHighContrast else TextMediumContrast,
                     modifier = Modifier.size(14.dp)
                 )

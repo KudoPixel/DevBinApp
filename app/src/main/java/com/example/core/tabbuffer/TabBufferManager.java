@@ -99,17 +99,24 @@ public final class TabBufferManager {
         for (int i = 0; i < tabs.size(); i++) {
             TabBufferItem current = tabs.get(i);
             if (current.getId().equals(activeTabId)) {
-                boolean textChanged = !current.getContent().equals(safeNew);
+                String existingContent = current.getContent();
+                boolean textChanged = (existingContent != safeNew) && !existingContent.equals(safeNew);
+                boolean isModified;
                 if (textChanged) {
                     Deque<String> undo = getOrCreateStack(undoStacks, activeTabId);
                     if (undo.size() >= MAX_HISTORY_STEPS) {
                         undo.removeLast();
                     }
-                    undo.push(current.getContent());
+                    undo.push(existingContent);
                     getOrCreateStack(redoStacks, activeTabId).clear();
+                    String saved = savedContents.getOrDefault(activeTabId, "");
+                    isModified = (saved != safeNew) && !safeNew.equals(saved);
+                } else {
+                    if (current.getCursorIndex() == newCursor) {
+                        return;
+                    }
+                    isModified = current.isModified();
                 }
-                String saved = savedContents.getOrDefault(activeTabId, "");
-                boolean isModified = !safeNew.equals(saved);
                 tabs.set(i, current.withContentAndCursor(
                         safeNew,
                         newCursor,

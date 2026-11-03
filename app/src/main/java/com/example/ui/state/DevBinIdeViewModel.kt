@@ -1306,14 +1306,38 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             if (oldCursor == safeCursor) return
             tabManager.updateActiveBuffer(newText, safeCursor)
             val currentSnap = _uiState.value.analysisSnapshot
-            val cursorLine = countLinesUpTo(newText, safeCursor)
-            val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
-            _uiState.value = _uiState.value.copy(
-                activeCursorIndex = safeCursor,
-                scopeBreadcrumb = breadcrumb,
-                completionPrefix = "",
-                completionCandidates = emptyList()
-            )
+            if (newText.length <= 8192) {
+                val cursorLine = countLinesUpTo(newText, safeCursor)
+                val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
+                _uiState.value = _uiState.value.copy(
+                    activeCursorIndex = safeCursor,
+                    scopeBreadcrumb = breadcrumb,
+                    completionPrefix = "",
+                    completionCandidates = emptyList()
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    activeCursorIndex = safeCursor,
+                    completionPrefix = "",
+                    completionCandidates = emptyList()
+                )
+                val tabId = active.id
+                completionAnalysisJob?.cancel()
+                completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
+                    val cursorLine = countLinesUpTo(newText, safeCursor)
+                    val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
+                    withContext(Dispatchers.Main) {
+                        val latestActive = tabManager.activeTab
+                        if (latestActive != null &&
+                            latestActive.id == tabId &&
+                            latestActive.cursorIndex == safeCursor &&
+                            _uiState.value.scopeBreadcrumb != breadcrumb
+                        ) {
+                            _uiState.value = _uiState.value.copy(scopeBreadcrumb = breadcrumb)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1467,8 +1491,12 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         // 2. Compute AST analysis and dynamic code completion off the main thread
         completionAnalysisJob?.cancel()
         completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
-            if (!forceCompletions && content.length > 8192) {
-                kotlinx.coroutines.delay(25L)
+            if (!forceCompletions) {
+                if (content.length > 20_000) {
+                    kotlinx.coroutines.delay(140L)
+                } else if (content.length > 4096) {
+                    kotlinx.coroutines.delay(75L)
+                }
             }
 
             if (isJavaTab) {
@@ -1504,12 +1532,19 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             withContext(Dispatchers.Main) {
                 val latestActive = tabManager.activeTab
                 if (latestActive != null && latestActive.id == tabId && latestActive.content == content) {
-                    _uiState.value = _uiState.value.copy(
-                        analysisSnapshot = snapshot,
-                        scopeBreadcrumb = breadcrumb,
-                        completionPrefix = prefix,
-                        completionCandidates = candidates
-                    )
+                    val cur = _uiState.value
+                    if (cur.analysisSnapshot != snapshot ||
+                        cur.scopeBreadcrumb != breadcrumb ||
+                        cur.completionPrefix != prefix ||
+                        cur.completionCandidates != candidates
+                    ) {
+                        _uiState.value = cur.copy(
+                            analysisSnapshot = snapshot,
+                            scopeBreadcrumb = breadcrumb,
+                            completionPrefix = prefix,
+                            completionCandidates = candidates
+                        )
+                    }
                 }
             }
         }
