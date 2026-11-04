@@ -147,12 +147,28 @@ private const val BASE_GUTTER_TAG_SP = 9f
 private const val BASE_GUTTER_WIDTH_DP = 56f
 
 /**
- * Maximum number of lines above and below the anchored edit window center kept inside the live
- * BasicTextField window (at most 2 * 45 + 1 = 91 lines total), with a 22-line hysteresis safe zone
- * so moving the cursor or tapping nearby lines does not shift the window or re-layout text.
+ * Maximum number of lines above and below the active edit window center kept inside the live
+ * BasicTextField window (at most 2 * 45 + 1 = 91 lines initially), with dynamic line-delta
+ * adjustment so inserting or deleting newlines never pulls in off-window lines mid-edit.
  */
 private const val ACTIVE_EDIT_WINDOW_LINE_RADIUS = 45
-private const val ACTIVE_EDIT_WINDOW_HYSTERESIS = 22
+
+/**
+ * Synchronous mutable state holder for the active BasicTextField window slice.
+ * Prevents stale windowStartChar / windowEndChar / windowText closures when the Android IME
+ * dispatches multiple EditCommands (e.g., selection delete + finishComposingText, or rapid
+ * Backspace key-repeats) within the same UI frame before Compose recomposes.
+ */
+private class ActiveWindowEditState(
+    var fullText: String,
+    var windowStartChar: Int,
+    var windowEndChar: Int,
+    var windowText: String,
+    var fullSelStart: Int,
+    var fullSelEnd: Int,
+    var lastSentText: String,
+    var lastSentCursor: Int
+)
 
 /**
  * Fast O(1) line-table index with O(log N) binary search for line/column resolution
@@ -354,6 +370,20 @@ fun JavaEditorCanvas(
     }
     var activeWindowComposition by remember(activeTabId) { mutableStateOf<TextRange?>(null) }
 
+    val editState = remember(activeTabId) {
+        val initCursor = cursorIndex.coerceIn(0, codeContent.length)
+        ActiveWindowEditState(
+            fullText = codeContent,
+            windowStartChar = 0,
+            windowEndChar = codeContent.length,
+            windowText = codeContent,
+            fullSelStart = initCursor,
+            fullSelEnd = initCursor,
+            lastSentText = codeContent,
+            lastSentCursor = initCursor
+        )
+    }
+
     var editorCtrlActive by remember(activeTabId) { mutableStateOf(false) }
     var editorAltActive by remember(activeTabId) { mutableStateOf(false) }
     var isControlBarExpanded by remember { mutableStateOf(false) }
@@ -364,7 +394,19 @@ fun JavaEditorCanvas(
 
     LaunchedEffect(codeContent, cursorIndex) {
         val safeCursor = cursorIndex.coerceIn(0, codeContent.length)
+        // Ignore echoes of our own edits/cursor updates sent via onCodeAndCursorChange
+        // so rapid Backspace holds or active text selections are never overwritten or collapsed
+        if ((codeContent === editState.lastSentText || codeContent == editState.lastSentText) &&
+            safeCursor == editState.lastSentCursor
+        ) {
+            return@LaunchedEffect
+        }
         if (fullCodeText != codeContent || fullSelectionStart != safeCursor) {
+            editState.lastSentText = codeContent
+            editState.lastSentCursor = safeCursor
+            editState.fullText = codeContent
+            editState.fullSelStart = safeCursor
+            editState.fullSelEnd = safeCursor
             fullCodeText = codeContent
             fullSelectionStart = safeCursor
             fullSelectionEnd = safeCursor
@@ -403,27 +445,42 @@ fun JavaEditorCanvas(
         lineIndex.lineAndColumnAt(fullSelectionStart)
     }
 
-    // Hysteresis-anchored active editing window: only shifts when currentLine moves outside
-    // the +-22 line safe zone around windowAnchorLine, preventing window re-slicing and
-    // BasicTextField MultiParagraph re-layout on every 1-line cursor move or tap.
-    var windowAnchorLine by remember(activeTabId) { mutableIntStateOf(1) }
-    val effectiveAnchorLine = if (
-        windowAnchorLine < 1 ||
-        windowAnchorLine > totalLines ||
-        kotlin.math.abs(currentLine - windowAnchorLine) > ACTIVE_EDIT_WINDOW_HYSTERESIS
-    ) {
-        currentLine.coerceIn(1, totalLines)
-    } else {
-        windowAnchorLine
-    }
-    if (windowAnchorLine != effectiveAnchorLine) {
-        windowAnchorLine = effectiveAnchorLine
-    }
+    // Dynamic line-delta window tracking: adjusts trackedWinEndLine by lineDelta whenever
+    // newlines are inserted or deleted inside the window so windowText stays 100% identical
+    // to the IME's edited text without forcing InputMethodManager.restartInput mid-edit.
+    var trackedWinStartLine by remember(activeTabId) { mutableIntStateOf(1) }
+    var trackedWinEndLine by remember(activeTabId) { mutableIntStateOf(1) }
+    var trackedTotalLines by remember(activeTabId) { mutableIntStateOf(0) }
 
-    val windowStartLine = (effectiveAnchorLine - ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtLeast(1)
-    val windowEndLine = (effectiveAnchorLine + ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtMost(totalLines)
-    val windowStartChar = lineIndex.lineStart(windowStartLine)
-    val windowEndChar = lineIndex.lineEnd(windowEndLine)
+    var nextStartLine = trackedWinStartLine
+    var nextEndLine = trackedWinEndLine
+    if (trackedTotalLines <= 0) {
+        nextStartLine = (currentLine - ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtLeast(1)
+        nextEndLine = (currentLine + ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtMost(totalLines)
+    } else {
+        val lineDelta = totalLines - trackedTotalLines
+        if (lineDelta != 0) {
+            nextEndLine = (nextEndLine + lineDelta).coerceIn(nextStartLine, totalLines)
+        }
+        nextStartLine = nextStartLine.coerceIn(1, totalLines)
+        nextEndLine = nextEndLine.coerceIn(nextStartLine, totalLines)
+        val nearTopEdge = nextStartLine > 1 && (currentLine - nextStartLine) < 8
+        val nearBottomEdge = nextEndLine < totalLines && (nextEndLine - currentLine) < 8
+        val outOfWindow = currentLine < nextStartLine || currentLine > nextEndLine
+        val windowTooLarge = (nextEndLine - nextStartLine) > ACTIVE_EDIT_WINDOW_LINE_RADIUS * 3
+        if (outOfWindow || nearTopEdge || nearBottomEdge || windowTooLarge) {
+            nextStartLine = (currentLine - ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtLeast(1)
+            nextEndLine = (currentLine + ACTIVE_EDIT_WINDOW_LINE_RADIUS).coerceAtMost(totalLines)
+        }
+    }
+    if (trackedWinStartLine != nextStartLine) trackedWinStartLine = nextStartLine
+    if (trackedWinEndLine != nextEndLine) trackedWinEndLine = nextEndLine
+    if (trackedTotalLines != totalLines) trackedTotalLines = totalLines
+
+    val windowStartLine = nextStartLine
+    val windowEndLine = nextEndLine
+    val windowStartChar = lineIndex.lineStart(windowStartLine).coerceIn(0, fullCodeText.length)
+    val windowEndChar = lineIndex.lineEnd(windowEndLine).coerceIn(windowStartChar, fullCodeText.length)
 
     val windowText = remember(fullCodeText, windowStartChar, windowEndChar) {
         fullCodeText.substring(windowStartChar, windowEndChar)
@@ -440,6 +497,14 @@ fun JavaEditorCanvas(
             composition = safeComposition
         )
     }
+
+    // Synchronize active window edit state with current composition slice
+    editState.fullText = fullCodeText
+    editState.windowStartChar = windowStartChar
+    editState.windowEndChar = windowEndChar
+    editState.windowText = windowText
+    editState.fullSelStart = fullSelectionStart
+    editState.fullSelEnd = fullSelectionEnd
 
     // Auto-scroll viewport only when cursor line or selection offset moves outside visible area
     LaunchedEffect(currentLine, fullSelectionStart) {
@@ -594,7 +659,7 @@ fun JavaEditorCanvas(
                                         .width(innerTextWidthDp)
                                         .height(scaledLineRowHeightDp * topSpacerLines)
                                         .pointerInput(lineIndex, windowStartLine, scaledLineRowHeightDp, scaledCodeFontSp) {
-                                            detectTapGestures { tapOffset ->
+                                            val moveToOffset: (Offset) -> Unit = { tapOffset ->
                                                 val rowHeightPx = scaledLineRowHeightDp.toPx().coerceAtLeast(1f)
                                                 val charAdvancePx = (scaledCodeFontSp.toPx() * 0.6f).coerceAtLeast(1f)
                                                 val clickedLine = ((tapOffset.y / rowHeightPx).toInt() + 1)
@@ -604,11 +669,19 @@ fun JavaEditorCanvas(
                                                 val targetEnd = lineIndex.lineEnd(clickedLine)
                                                 val newCursor = (targetStart + clickedCol).coerceAtMost(targetEnd)
                                                 activeWindowComposition = null
+                                                editState.fullSelStart = newCursor
+                                                editState.fullSelEnd = newCursor
+                                                editState.lastSentText = fullCodeText
+                                                editState.lastSentCursor = newCursor
                                                 fullSelectionStart = newCursor
                                                 fullSelectionEnd = newCursor
                                                 onCodeAndCursorChange(fullCodeText, newCursor)
                                                 offWindowTapTicket++
                                             }
+                                            detectTapGestures(
+                                                onTap = moveToOffset,
+                                                onLongPress = moveToOffset
+                                            )
                                         }
                                 )
                             }
@@ -621,18 +694,31 @@ fun JavaEditorCanvas(
                                     val newLocalStart = updated.selection.start.coerceIn(0, newWinText.length)
                                     val newLocalEnd = updated.selection.end.coerceIn(0, newWinText.length)
 
-                                    if (newWinText == windowText) {
-                                        val nextFullStart = (windowStartChar + newLocalStart).coerceIn(0, fullCodeText.length)
-                                        val nextFullEnd = (windowStartChar + newLocalEnd).coerceIn(0, fullCodeText.length)
-                                        if (fullSelectionStart != nextFullStart || fullSelectionEnd != nextFullEnd) {
+                                    val curFullText = editState.fullText
+                                    val curWinStart = editState.windowStartChar.coerceIn(0, curFullText.length)
+                                    val curWinEnd = editState.windowEndChar.coerceIn(curWinStart, curFullText.length)
+                                    val curWinText = editState.windowText
+                                    val prevSelStart = editState.fullSelStart
+                                    val prevSelEnd = editState.fullSelEnd
+
+                                    if (newWinText == curWinText) {
+                                        val nextFullStart = (curWinStart + newLocalStart).coerceIn(0, curFullText.length)
+                                        val nextFullEnd = (curWinStart + newLocalEnd).coerceIn(0, curFullText.length)
+                                        if (prevSelStart != nextFullStart || prevSelEnd != nextFullEnd ||
+                                            fullSelectionStart != nextFullStart || fullSelectionEnd != nextFullEnd
+                                        ) {
+                                            editState.fullSelStart = nextFullStart
+                                            editState.fullSelEnd = nextFullEnd
+                                            editState.lastSentText = curFullText
+                                            editState.lastSentCursor = nextFullStart
                                             fullSelectionStart = nextFullStart
                                             fullSelectionEnd = nextFullEnd
-                                            onCodeAndCursorChange(fullCodeText, nextFullStart)
+                                            onCodeAndCursorChange(curFullText, nextFullStart)
                                         }
                                         return@BasicTextField
                                     }
 
-                                    if (newWinText.length > windowText.length && newLocalStart > 0) {
+                                    if (newWinText.length > curWinText.length && newLocalStart > 0) {
                                         val typedChar = newWinText[newLocalStart - 1]
                                         if (editorCtrlActive) {
                                             editorCtrlActive = false
@@ -645,41 +731,65 @@ fun JavaEditorCanvas(
                                         }
                                     }
 
-                                    val prefix = fullCodeText.substring(0, windowStartChar)
-                                    val suffix = fullCodeText.substring(windowEndChar)
+                                    val prefix = curFullText.substring(0, curWinStart)
+                                    val suffix = curFullText.substring(curWinEnd)
                                     val splicedFullText = StringBuilder(prefix.length + newWinText.length + suffix.length)
                                         .append(prefix)
                                         .append(newWinText)
                                         .append(suffix)
                                         .toString()
-                                    val splicedFullCursor = (windowStartChar + newLocalStart).coerceIn(0, splicedFullText.length)
+                                    val splicedFullCursor = (curWinStart + newLocalStart).coerceIn(0, splicedFullText.length)
+                                    val splicedFullEnd = (curWinStart + newLocalEnd).coerceIn(0, splicedFullText.length)
 
-                                    if (newWinText.length > windowText.length && newLocalStart > 0) {
+                                    if (newWinText.length > curWinText.length && newLocalStart > 0) {
                                         val typedChar = newWinText[newLocalStart - 1]
                                         if (typedChar == '\n' || typedChar == '}') {
                                             val adjusted = liveFormatter.applySmartTypingAdjustments(
-                                                fullCodeText,
-                                                fullSelectionStart,
-                                                fullSelectionEnd,
+                                                curFullText,
+                                                prevSelStart,
+                                                prevSelEnd,
                                                 splicedFullText,
                                                 splicedFullCursor,
                                                 activeFilePath
                                             )
                                             if (adjusted.transformed) {
-                                                val adjCursor = adjusted.cursorIndex.coerceIn(0, adjusted.text.length)
+                                                val adjText = adjusted.text
+                                                val adjCursor = adjusted.cursorIndex.coerceIn(0, adjText.length)
+                                                val lengthDelta = adjText.length - splicedFullText.length
+                                                val adjWinStart = curWinStart.coerceIn(0, adjText.length)
+                                                val adjWinEnd = (curWinStart + newWinText.length + lengthDelta)
+                                                    .coerceIn(adjWinStart, adjText.length)
                                                 activeWindowComposition = null
-                                                fullCodeText = adjusted.text
+                                                editState.fullText = adjText
+                                                editState.windowStartChar = adjWinStart
+                                                editState.windowEndChar = adjWinEnd
+                                                editState.windowText = adjText.substring(adjWinStart, adjWinEnd)
+                                                editState.fullSelStart = adjCursor
+                                                editState.fullSelEnd = adjCursor
+                                                editState.lastSentText = adjText
+                                                editState.lastSentCursor = adjCursor
+                                                fullCodeText = adjText
                                                 fullSelectionStart = adjCursor
                                                 fullSelectionEnd = adjCursor
-                                                onCodeAndCursorChange(adjusted.text, adjCursor)
+                                                onCodeAndCursorChange(adjText, adjCursor)
                                                 return@BasicTextField
                                             }
                                         }
                                     }
 
+                                    val newWinEnd = (curWinStart + newWinText.length).coerceIn(curWinStart, splicedFullText.length)
+                                    editState.fullText = splicedFullText
+                                    editState.windowStartChar = curWinStart
+                                    editState.windowEndChar = newWinEnd
+                                    editState.windowText = newWinText
+                                    editState.fullSelStart = splicedFullCursor
+                                    editState.fullSelEnd = splicedFullEnd
+                                    editState.lastSentText = splicedFullText
+                                    editState.lastSentCursor = splicedFullCursor
+
                                     fullCodeText = splicedFullText
                                     fullSelectionStart = splicedFullCursor
-                                    fullSelectionEnd = (windowStartChar + newLocalEnd).coerceIn(0, splicedFullText.length)
+                                    fullSelectionEnd = splicedFullEnd
                                     onCodeAndCursorChange(splicedFullText, splicedFullCursor)
                                 },
                                 textStyle = editorTextStyle,
@@ -700,7 +810,7 @@ fun JavaEditorCanvas(
                                         .width(innerTextWidthDp)
                                         .height(scaledLineRowHeightDp * bottomSpacerLines)
                                         .pointerInput(lineIndex, windowEndLine, totalLines, scaledLineRowHeightDp, scaledCodeFontSp) {
-                                            detectTapGestures { tapOffset ->
+                                            val moveToOffset: (Offset) -> Unit = { tapOffset ->
                                                 val rowHeightPx = scaledLineRowHeightDp.toPx().coerceAtLeast(1f)
                                                 val charAdvancePx = (scaledCodeFontSp.toPx() * 0.6f).coerceAtLeast(1f)
                                                 val clickedLine = (windowEndLine + (tapOffset.y / rowHeightPx).toInt() + 1)
@@ -710,11 +820,19 @@ fun JavaEditorCanvas(
                                                 val targetEnd = lineIndex.lineEnd(clickedLine)
                                                 val newCursor = (targetStart + clickedCol).coerceAtMost(targetEnd)
                                                 activeWindowComposition = null
+                                                editState.fullSelStart = newCursor
+                                                editState.fullSelEnd = newCursor
+                                                editState.lastSentText = fullCodeText
+                                                editState.lastSentCursor = newCursor
                                                 fullSelectionStart = newCursor
                                                 fullSelectionEnd = newCursor
                                                 onCodeAndCursorChange(fullCodeText, newCursor)
                                                 offWindowTapTicket++
                                             }
+                                            detectTapGestures(
+                                                onTap = moveToOffset,
+                                                onLongPress = moveToOffset
+                                            )
                                         }
                                 )
                             }
@@ -862,6 +980,10 @@ fun JavaEditorCanvas(
                             editorCtrlActive = false
                             editorAltActive = false
                             activeWindowComposition = null
+                            editState.fullSelStart = newCursor
+                            editState.fullSelEnd = newCursor
+                            editState.lastSentText = fullCodeText
+                            editState.lastSentCursor = newCursor
                             fullSelectionStart = newCursor
                             fullSelectionEnd = newCursor
                             onCodeAndCursorChange(fullCodeText, newCursor)

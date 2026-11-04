@@ -97,17 +97,36 @@ public final class LibrarySymbolIndexModule {
     private static final ConcurrentHashMap<String, CachedJavaSourceEntry> JAVA_SOURCE_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, CachedJavaSourceEntry> IN_MEMORY_SOURCE_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, List<File>> GRADLE_CACHE_LOOKUP = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, List<File>> INDEXED_ARCHIVES_BY_MODULE = new ConcurrentHashMap<>();
 
     private final BytecodeClassFileExtractor bytecodeExtractor = new BytecodeClassFileExtractor();
     private final JavaCodeAnalyzer javaCodeAnalyzer = new JavaCodeAnalyzer();
     private final RuntimeClassIntrospector runtimeIntrospector = RuntimeClassIntrospector.getInstance();
 
-    private final Map<String, List<CompletionCandidate>> libraryClassesByModuleKey;
-    private final Map<String, List<CompletionCandidate>> receiverMethodsByTypeName;
+    private final Map<String, List<CompletionCandidate>> libraryClassesByModuleKey = new ConcurrentHashMap<>();
+    private final Map<String, List<CompletionCandidate>> receiverMethodsByTypeName = new ConcurrentHashMap<>();
+    private volatile File appFilesDir;
 
     public LibrarySymbolIndexModule() {
-        this.libraryClassesByModuleKey = Collections.emptyMap();
-        this.receiverMethodsByTypeName = Collections.emptyMap();
+    }
+
+    public void setAppFilesDir(File appFilesDir) {
+        if (appFilesDir != null && appFilesDir.isDirectory()) {
+            this.appFilesDir = appFilesDir;
+        }
+    }
+
+    /**
+     * Evicts cached lookup entries for a specific dependency module when it is removed from app/build.gradle.
+     */
+    public void evictDependencyModule(File projectRootDir, String moduleKey) {
+        if (moduleKey == null || moduleKey.isEmpty()) {
+            return;
+        }
+        if (projectRootDir != null) {
+            GRADLE_CACHE_LOOKUP.remove(projectRootDir.getAbsolutePath() + "|" + moduleKey);
+        }
+        GRADLE_CACHE_LOOKUP.remove("|" + moduleKey);
     }
 
     /**
@@ -145,11 +164,9 @@ public final class LibrarySymbolIndexModule {
     ) {
         List<CompletionCandidate> result = new ArrayList<>();
 
-        if (projectRootDir != null) {
-            File appFilesDir = resolveAppFilesDir(projectRootDir);
-            if (appFilesDir != null) {
-                runtimeIntrospector.indexPlatformAndroidJarIfPresent(appFilesDir);
-            }
+        File resolvedFilesDir = resolveAppFilesDir(projectRootDir);
+        if (resolvedFilesDir != null) {
+            runtimeIntrospector.indexPlatformAndroidJarIfPresent(resolvedFilesDir);
         }
 
         // 0. Live in-memory classes (current file & open tabs)
@@ -163,19 +180,29 @@ public final class LibrarySymbolIndexModule {
 
         // 1. Symbols from enabled Gradle dependencies
         if (enabledDependencyKeys != null && !enabledDependencyKeys.isEmpty()) {
+            Set<File> seenArchives = new LinkedHashSet<>();
             for (String moduleKey : enabledDependencyKeys) {
-                if (projectRootDir != null) {
-                    List<File> cachedArchives = findGradleCachedArchivesForModule(projectRootDir, moduleKey);
-                    for (File archive : cachedArchives) {
+                List<File> cachedArchives = findGradleCachedArchivesForModule(projectRootDir, moduleKey);
+                int addedForModule = 0;
+                for (File archive : cachedArchives) {
+                    if (seenArchives.add(archive)) {
+                        CachedArchiveEntry entry = getOrParseArchive(archive);
+                        if (entry != null && !entry.classCandidates.isEmpty()) {
+                            result.addAll(entry.classCandidates);
+                            addedForModule += entry.classCandidates.size();
+                        }
+                    } else {
                         CachedArchiveEntry entry = getOrParseArchive(archive);
                         if (entry != null) {
-                            result.addAll(entry.classCandidates);
+                            addedForModule += entry.classCandidates.size();
                         }
                     }
                 }
-                List<CompletionCandidate> depSymbols = libraryClassesByModuleKey.get(moduleKey);
-                if (depSymbols != null) {
-                    result.addAll(depSymbols);
+                if (addedForModule == 0) {
+                    List<CompletionCandidate> depSymbols = libraryClassesByModuleKey.get(moduleKey);
+                    if (depSymbols != null) {
+                        result.addAll(depSymbols);
+                    }
                 }
             }
         }
@@ -203,32 +230,49 @@ public final class LibrarySymbolIndexModule {
         if (appFilesDir == null || coordinate == null || coordinate.trim().isEmpty()) {
             return 0;
         }
+        setAppFilesDir(appFilesDir);
+
         String[] parts = coordinate.trim().split(":");
-        if (parts.length >= 2 && projectRootDir != null) {
-            String moduleKey = parts[0].trim() + ":" + parts[1].trim();
-            GRADLE_CACHE_LOOKUP.remove(projectRootDir.getAbsolutePath() + "|" + moduleKey);
+        String moduleKey = parts.length >= 2 ? (parts[0].trim() + ":" + parts[1].trim()) : "";
+        if (!moduleKey.isEmpty()) {
+            evictDependencyModule(projectRootDir, moduleKey);
         }
 
         List<File> downloaded = MavenArtifactCacheDownloader.getInstance()
                 .ensureArtifactCached(appFilesDir, coordinate);
 
-        int totalIndexedClasses = 0;
-        for (File archive : downloaded) {
-            CachedArchiveEntry parsed = getOrParseArchive(archive);
-            if (parsed != null) {
-                totalIndexedClasses += parsed.classCandidates.size();
+        Set<File> combinedArchives = new LinkedHashSet<>();
+        if (downloaded != null) {
+            combinedArchives.addAll(downloaded);
+        }
+        if (!moduleKey.isEmpty()) {
+            List<File> discovered = findGradleCachedArchivesForModule(projectRootDir, moduleKey);
+            if (discovered != null) {
+                combinedArchives.addAll(discovered);
             }
         }
 
-        if (parts.length >= 2 && projectRootDir != null) {
-            String moduleKey = parts[0].trim() + ":" + parts[1].trim();
-            GRADLE_CACHE_LOOKUP.remove(projectRootDir.getAbsolutePath() + "|" + moduleKey);
-            List<File> allArchives = findGradleCachedArchivesForModule(projectRootDir, moduleKey);
-            for (File archive : allArchives) {
-                CachedArchiveEntry parsed = getOrParseArchive(archive);
-                if (parsed != null && !downloaded.contains(archive)) {
-                    totalIndexedClasses += parsed.classCandidates.size();
-                }
+        List<File> finalArchiveList = Collections.unmodifiableList(new ArrayList<>(combinedArchives));
+        List<CompletionCandidate> moduleClassCandidates = new ArrayList<>();
+        int totalIndexedClasses = 0;
+
+        for (File archive : finalArchiveList) {
+            CachedArchiveEntry parsed = getOrParseArchive(archive);
+            if (parsed != null) {
+                totalIndexedClasses += parsed.classCandidates.size();
+                moduleClassCandidates.addAll(parsed.classCandidates);
+            }
+        }
+
+        if (!moduleKey.isEmpty() && !finalArchiveList.isEmpty()) {
+            INDEXED_ARCHIVES_BY_MODULE.put(moduleKey, finalArchiveList);
+            String cacheKey = (projectRootDir != null ? projectRootDir.getAbsolutePath() : "") + "|" + moduleKey;
+            GRADLE_CACHE_LOOKUP.put(cacheKey, finalArchiveList);
+            if (!moduleClassCandidates.isEmpty()) {
+                libraryClassesByModuleKey.put(
+                        moduleKey,
+                        Collections.unmodifiableList(moduleClassCandidates)
+                );
             }
         }
         return totalIndexedClasses;
@@ -259,10 +303,18 @@ public final class LibrarySymbolIndexModule {
             Set<String> enabledDependencyKeys,
             Map<String, String> fileImports
     ) {
-        if (projectRootDir != null) {
+        if (projectRootDir != null || (enabledDependencyKeys != null && !enabledDependencyKeys.isEmpty())) {
             scanAvailableLibrarySymbols(projectRootDir, enabledDependencyKeys);
         }
-        return getReceiverMembersForType(receiverNameOrType, projectRootDir, fileImports, "", false);
+        return getReceiverMembersForTypeInternal(
+                receiverNameOrType,
+                projectRootDir,
+                enabledDependencyKeys,
+                fileImports,
+                "",
+                false,
+                0
+        );
     }
 
     public List<CompletionCandidate> getReceiverMembersForType(
@@ -275,6 +327,7 @@ public final class LibrarySymbolIndexModule {
         return getReceiverMembersForTypeInternal(
                 receiverNameOrType,
                 projectRootDir,
+                null,
                 fileImports,
                 currentPackage,
                 staticOnly,
@@ -285,6 +338,7 @@ public final class LibrarySymbolIndexModule {
     private List<CompletionCandidate> getReceiverMembersForTypeInternal(
             String receiverNameOrType,
             File projectRootDir,
+            Set<String> enabledDependencyKeys,
             Map<String, String> fileImports,
             String currentPackage,
             boolean staticOnly,
@@ -343,7 +397,8 @@ public final class LibrarySymbolIndexModule {
         }
 
         // 3. Check cached Bytecode .jar / .aar archives (by FQCN, Outer.Inner, and simpleName)
-        for (CachedArchiveEntry archiveEntry : ARCHIVE_CACHE.values()) {
+        List<CachedArchiveEntry> activeArchives = resolveActiveArchiveEntries(projectRootDir, enabledDependencyKeys);
+        for (CachedArchiveEntry archiveEntry : activeArchives) {
             List<CompletionCandidate> byFqcn = archiveEntry.membersByTypeKey.get(cleaned);
             if (byFqcn != null) {
                 combined.addAll(byFqcn);
@@ -398,6 +453,7 @@ public final class LibrarySymbolIndexModule {
                 combined.addAll(getReceiverMembersForTypeInternal(
                         superType,
                         projectRootDir,
+                        enabledDependencyKeys,
                         fileImports,
                         currentPackage,
                         staticOnly,
@@ -415,6 +471,56 @@ public final class LibrarySymbolIndexModule {
         }
 
         return combined;
+    }
+
+    private List<CachedArchiveEntry> resolveActiveArchiveEntries(
+            File projectRootDir,
+            Set<String> enabledDependencyKeys
+    ) {
+        if (enabledDependencyKeys == null) {
+            return new ArrayList<>(ARCHIVE_CACHE.values());
+        }
+        List<CachedArchiveEntry> result = new ArrayList<>();
+        Set<File> seenFiles = new LinkedHashSet<>();
+
+        for (String moduleKey : enabledDependencyKeys) {
+            List<File> archives = findGradleCachedArchivesForModule(projectRootDir, moduleKey);
+            for (File archive : archives) {
+                if (seenFiles.add(archive)) {
+                    CachedArchiveEntry entry = getOrParseArchive(archive);
+                    if (entry != null) {
+                        result.add(entry);
+                    }
+                }
+            }
+        }
+
+        if (projectRootDir != null && projectRootDir.exists()) {
+            File[] libDirs = {
+                    new File(projectRootDir, "app/libs"),
+                    new File(projectRootDir, "libs")
+            };
+            for (File libDir : libDirs) {
+                if (libDir.isDirectory()) {
+                    File[] files = libDir.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (f.isFile()) {
+                                String lower = f.getName().toLowerCase();
+                                if ((lower.endsWith(".jar") || lower.endsWith(".aar")) && seenFiles.add(f)) {
+                                    CachedArchiveEntry entry = getOrParseArchive(f);
+                                    if (entry != null) {
+                                        result.add(entry);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return result;
     }
 
     /**
@@ -452,7 +558,8 @@ public final class LibrarySymbolIndexModule {
                 }
             }
         }
-        for (CachedArchiveEntry archiveEntry : ARCHIVE_CACHE.values()) {
+        List<CachedArchiveEntry> activeArchives = resolveActiveArchiveEntries(projectRootDir, enabledDependencyKeys);
+        for (CachedArchiveEntry archiveEntry : activeArchives) {
             String fqcn = archiveEntry.typeToFqcn.get(cleaned);
             if (fqcn != null) {
                 return fqcn;
@@ -469,11 +576,12 @@ public final class LibrarySymbolIndexModule {
                     }
                 }
             }
-        }
-        for (List<CompletionCandidate> items : libraryClassesByModuleKey.values()) {
-            for (CompletionCandidate item : items) {
-                if (cleaned.equals(item.getLabel()) && item.hasRequiredImport()) {
-                    return item.getRequiredImportFqcn();
+        } else {
+            for (List<CompletionCandidate> items : libraryClassesByModuleKey.values()) {
+                for (CompletionCandidate item : items) {
+                    if (cleaned.equals(item.getLabel()) && item.hasRequiredImport()) {
+                        return item.getRequiredImportFqcn();
+                    }
                 }
             }
         }
@@ -553,6 +661,7 @@ public final class LibrarySymbolIndexModule {
                 }
                 if (dotCount == 1) {
                     int dotIdx = cls.nestedSimpleName.indexOf('.');
+                    String outerSimple = cls.nestedSimpleName.substring(0, dotIdx);
                     String outerFqcn = cls.fqcn.substring(0, cls.fqcn.length() - (cls.nestedSimpleName.length() - dotIdx));
                     classCandidates.add(new CompletionCandidate(
                             cls.nestedSimpleName,
@@ -564,6 +673,18 @@ public final class LibrarySymbolIndexModule {
                             112,
                             outerFqcn
                     ));
+                    CompletionCandidate nestedMemberCandidate = new CompletionCandidate(
+                            cls.simpleName,
+                            cls.simpleName,
+                            cls.nestedSimpleName + " (" + cls.kindLabel + ")",
+                            cls.kindLabel,
+                            SuggestionKind.CLASS_TYPE,
+                            0,
+                            194,
+                            outerFqcn
+                    );
+                    membersByTypeKey.computeIfAbsent(outerFqcn, k -> new ArrayList<>()).add(nestedMemberCandidate);
+                    membersByTypeKey.computeIfAbsent(outerSimple, k -> new ArrayList<>()).add(nestedMemberCandidate);
                 }
             }
 
@@ -758,17 +879,22 @@ public final class LibrarySymbolIndexModule {
     }
 
     private File resolveAppFilesDir(File projectRootDir) {
+        File known = this.appFilesDir;
+        if (known != null && known.isDirectory()) {
+            return known;
+        }
         if (projectRootDir == null) {
             return null;
         }
         // Walk up parent directories (e.g. <filesDir>/devbin_workspace/projects/<ProjectName> -> 3 levels up is <filesDir>)
+        // Note: Do NOT check for ".gradle" here because Gradle creates a project-local ".gradle" directory inside projectRootDir!
         File cursor = projectRootDir;
-        for (int i = 0; i < 5 && cursor != null; i++) {
-            if (new File(cursor, "gradle-home").isDirectory()
+        for (int i = 0; i < 6 && cursor != null; i++) {
+            if (new File(cursor, "devbin_workspace").isDirectory()
                     || new File(cursor, "dependency-cache").isDirectory()
-                    || new File(cursor, "devbin_workspace").isDirectory()
-                    || new File(cursor, "home/.gradle").isDirectory()
-                    || new File(cursor, ".gradle").isDirectory()) {
+                    || new File(cursor, "gradle-home").isDirectory()
+                    || new File(cursor, "home/.gradle").isDirectory()) {
+                this.appFilesDir = cursor;
                 return cursor;
             }
             cursor = cursor.getParentFile();
@@ -781,10 +907,10 @@ public final class LibrarySymbolIndexModule {
     }
 
     private List<File> findGradleCachedArchivesForModule(File projectRootDir, String moduleKey) {
-        if (moduleKey == null || !moduleKey.contains(":") || projectRootDir == null) {
+        if (moduleKey == null || !moduleKey.contains(":")) {
             return Collections.emptyList();
         }
-        String cacheKey = projectRootDir.getAbsolutePath() + "|" + moduleKey;
+        String cacheKey = (projectRootDir != null ? projectRootDir.getAbsolutePath() : "") + "|" + moduleKey;
         List<File> existing = GRADLE_CACHE_LOOKUP.get(cacheKey);
         if (existing != null && !existing.isEmpty()) {
             return existing;
@@ -798,15 +924,15 @@ public final class LibrarySymbolIndexModule {
         String artifact = parts[1];
 
         List<File> found = new ArrayList<>(8);
-        File appFilesDir = resolveAppFilesDir(projectRootDir);
-        if (appFilesDir != null) {
+        File resolvedFilesDir = resolveAppFilesDir(projectRootDir);
+        if (resolvedFilesDir != null) {
             // 1. Check background-downloaded dependency-cache (<filesDir>/dependency-cache/<group>/<artifact>)
-            File bgCacheDir = MavenArtifactCacheDownloader.getModuleCacheDir(appFilesDir, group, artifact);
+            File bgCacheDir = MavenArtifactCacheDownloader.getModuleCacheDir(resolvedFilesDir, group, artifact);
             if (bgCacheDir != null && bgCacheDir.isDirectory()) {
                 collectArchivesRecursively(bgCacheDir, found, 12);
             }
             // Also check sibling sub-artifacts in the same group in dependency-cache
-            File bgGroupDir = new File(new File(appFilesDir, "dependency-cache"), group);
+            File bgGroupDir = new File(new File(resolvedFilesDir, "dependency-cache"), group);
             if (bgGroupDir.isDirectory()) {
                 File[] groupSiblings = bgGroupDir.listFiles();
                 if (groupSiblings != null) {
@@ -821,9 +947,9 @@ public final class LibrarySymbolIndexModule {
 
             // 2. Check Gradle's modules-2 cache (<filesDir>/gradle-home/caches/modules-2/files-2.1)
             File[] files21Roots = {
-                    new File(appFilesDir, "gradle-home/caches/modules-2/files-2.1"),
-                    new File(appFilesDir, "home/.gradle/caches/modules-2/files-2.1"),
-                    new File(appFilesDir, ".gradle/caches/modules-2/files-2.1")
+                    new File(resolvedFilesDir, "gradle-home/caches/modules-2/files-2.1"),
+                    new File(resolvedFilesDir, "home/.gradle/caches/modules-2/files-2.1"),
+                    new File(resolvedFilesDir, ".gradle/caches/modules-2/files-2.1")
             };
             String[] artifactVariants = {
                     artifact,
@@ -854,8 +980,20 @@ public final class LibrarySymbolIndexModule {
             }
         }
 
+        List<File> indexed = INDEXED_ARCHIVES_BY_MODULE.get(moduleKey);
+        if (indexed != null) {
+            for (File f : indexed) {
+                if (f != null && f.isFile() && !found.contains(f)) {
+                    found.add(f);
+                }
+            }
+        }
+
         if (!found.isEmpty()) {
-            GRADLE_CACHE_LOOKUP.put(cacheKey, found);
+            List<File> unmodifiable = Collections.unmodifiableList(found);
+            GRADLE_CACHE_LOOKUP.put(cacheKey, unmodifiable);
+            INDEXED_ARCHIVES_BY_MODULE.put(moduleKey, unmodifiable);
+            return unmodifiable;
         }
         return found;
     }

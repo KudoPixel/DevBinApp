@@ -493,6 +493,44 @@ public final class JavaCompletionEngine {
             }
         }
 
+        // Check if receiver is a package prefix (e.g., "import okhttp3." or "com.google.gson.")
+        if (rawMembers.isEmpty() && receiver.length() >= 2) {
+            String pkgPrefix = receiver + ".";
+            List<CompletionCandidate> libClasses = librarySymbolIndexer.scanAvailableLibrarySymbols(
+                    projectRootDir,
+                    enabledDependencyKeys
+            );
+            for (CompletionCandidate c : libClasses) {
+                String fqcn = c.getRequiredImportFqcn();
+                if (fqcn != null && fqcn.startsWith(pkgPrefix)) {
+                    rawMembers.add(new CompletionCandidate(
+                            c.getLabel(),
+                            c.getLabel(),
+                            c.getDetailSignature(),
+                            c.getTypeBadge(),
+                            c.getKind(),
+                            0,
+                            192
+                    ));
+                }
+            }
+            List<CompletionCandidate> sdkClasses = RuntimeClassIntrospector.getInstance().getDiscoverableClassCandidates();
+            for (CompletionCandidate c : sdkClasses) {
+                String fqcn = c.getRequiredImportFqcn();
+                if (fqcn != null && fqcn.startsWith(pkgPrefix)) {
+                    rawMembers.add(new CompletionCandidate(
+                            c.getLabel(),
+                            c.getLabel(),
+                            c.getDetailSignature(),
+                            c.getTypeBadge(),
+                            c.getKind(),
+                            0,
+                            184
+                    ));
+                }
+            }
+        }
+
         // Fallback to java.lang.Object methods if receiver is an unknown custom identifier
         if (rawMembers.isEmpty()) {
             rawMembers.addAll(RuntimeClassIntrospector.getInstance().introspectMembers(

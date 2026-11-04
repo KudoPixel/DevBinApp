@@ -530,4 +530,119 @@ class ExampleRobolectricTest {
         assertEquals(42, zoomedSize)
         assertEquals(42, com.example.core.zsh.ZshManager.getSavedTerminalTextSizePx(context))
     }
+
+    @Test
+    fun `external library classes and methods remain suggested after removing and re-adding dependency`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val projectRoot = File(context.filesDir, "devbin_workspace/projects/ReAddLibTestApp").apply { mkdirs() }
+        // Simulate Gradle having created a project-local .gradle folder inside projectRoot
+        File(projectRoot, ".gradle/9.3.1/executionHistory").mkdirs()
+
+        val coordinate = "org.example.readd:zoomlib:2.1.0"
+        val moduleKey = "org.example.readd:zoomlib"
+        val jarDir = File(context.filesDir, "dependency-cache/org.example.readd/zoomlib/2.1.0").apply { mkdirs() }
+        val jarFile = File(jarDir, "zoomlib-2.1.0.jar")
+
+        val classesToPack = listOf(
+            com.example.core.zoom.ZoomScaleController::class.java,
+            com.example.core.formatter.FormatConfig::class.java
+        )
+        java.util.zip.ZipOutputStream(java.io.FileOutputStream(jarFile)).use { zos ->
+            for (cls in classesToPack) {
+                val entryPath = cls.name.replace('.', '/') + ".class"
+                val bytes = cls.classLoader!!.getResourceAsStream(entryPath)!!.readBytes()
+                zos.putNextEntry(java.util.zip.ZipEntry(entryPath))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+
+        val engine = JavaCompletionEngine()
+        val analyzer = JavaCodeAnalyzer()
+
+        // 1. Add dependency first time
+        val firstCount = engine.librarySymbolIndexer.prefetchAndIndexDependency(
+            context.filesDir,
+            projectRoot,
+            coordinate
+        )
+        assertTrue("Expected > 0 indexed classes on first add, got $firstCount", firstCount > 0)
+
+        val classCode = """
+            package com.devbin.app;
+            public class MainActivity {
+                public void test() {
+                    ZoomScale
+                }
+            }
+        """.trimIndent()
+        val classCursor = classCode.indexOf("ZoomScale") + "ZoomScale".length
+        val firstSuggestions = engine.suggest(
+            classCode,
+            classCursor,
+            analyzer.analyze(classCode).symbols,
+            projectRoot,
+            setOf(moduleKey),
+            false
+        )
+        assertTrue(firstSuggestions.any { it.label == "ZoomScaleController" })
+
+        // 2. Remove dependency
+        engine.librarySymbolIndexer.evictDependencyModule(projectRoot, moduleKey)
+        val removedSuggestions = engine.suggest(
+            classCode,
+            classCursor,
+            analyzer.analyze(classCode).symbols,
+            projectRoot,
+            emptySet(),
+            false
+        )
+        assertFalse(removedSuggestions.any { it.label == "ZoomScaleController" })
+
+        // 3. Re-add dependency (with .gradle present in projectRoot)
+        val reAddedCount = engine.librarySymbolIndexer.prefetchAndIndexDependency(
+            context.filesDir,
+            projectRoot,
+            coordinate
+        )
+        assertEquals(firstCount, reAddedCount)
+
+        val reAddedClassSuggestions = engine.suggest(
+            classCode,
+            classCursor,
+            analyzer.analyze(classCode).symbols,
+            projectRoot,
+            setOf(moduleKey),
+            false
+        )
+        assertTrue(
+            "Expected ZoomScaleController to be suggested after re-adding dependency",
+            reAddedClassSuggestions.any { it.label == "ZoomScaleController" }
+        )
+
+        // 4. Verify receiver methods of the re-added library class are also suggested
+        val memberCode = """
+            package com.devbin.app;
+            import com.example.core.zoom.ZoomScaleController;
+            public class MainActivity {
+                public void test() {
+                    ZoomScaleController ctrl = new ZoomScaleController();
+                    ctrl.toPer
+                }
+            }
+        """.trimIndent()
+        val memberCursor = memberCode.indexOf("ctrl.toPer") + "ctrl.toPer".length
+        val memberSuggestions = engine.suggest(
+            memberCode,
+            memberCursor,
+            analyzer.analyze(memberCode).symbols,
+            projectRoot,
+            setOf(moduleKey),
+            false
+        )
+        assertTrue(
+            "Expected toPercentage() method from external library to be suggested after re-adding",
+            memberSuggestions.any { it.label == "toPercentage" }
+        )
+    }
 }

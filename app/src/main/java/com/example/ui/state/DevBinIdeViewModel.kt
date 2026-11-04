@@ -175,6 +175,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 builtApkRelPath = candidateApk
             }
         }
+        completionEngine.librarySymbolIndexer.setAppFilesDir(application.filesDir)
         syncState(computeCompletions = false, forceCompletions = false)
         warmUpCompletionIndexAsync()
         triggerRemoteDependencySearch(selectedRepo, depSearchQuery)
@@ -303,6 +304,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
+        val filesDir = getApplication<Application>().filesDir
+        val projectRoot = storageModule.activeProjectRootDir
+        completionEngine.librarySymbolIndexer.setAppFilesDir(filesDir)
+        if (!checked) {
+            completionEngine.librarySymbolIndexer.evictDependencyModule(projectRoot, item.moduleKey)
+        }
+
         transientBanner = if (checked) {
             "Added ${item.coordinate} — downloading classes for autocomplete..."
         } else {
@@ -311,8 +319,6 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         syncState(computeCompletions = false, forceCompletions = false)
 
         if (checked) {
-            val filesDir = getApplication<Application>().filesDir
-            val projectRoot = storageModule.activeProjectRootDir
             val coordinate = item.coordinate
             val artifactId = item.artifactId
             viewModelScope.launch(Dispatchers.IO) {
@@ -323,6 +329,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                         withContext(Dispatchers.Main) {
                             transientBanner = "Indexed $indexedCount classes from $artifactId for autocomplete"
                             _uiState.value = _uiState.value.copy(statusBannerMessage = transientBanner)
+                            if (tabManager.activeTab != null && _uiState.value.completionPrefix.isNotEmpty()) {
+                                syncEditorTypingStateAsync(computeCompletions = true, forceCompletions = false)
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -358,17 +367,27 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         tabManager.markTabSaved(active.id)
         transientBanner = "Saved ${active.title}"
         syncState(computeCompletions = false, forceCompletions = false)
+        if (active.id == "app/build.gradle") {
+            warmUpCompletionIndexAsync()
+        }
     }
 
     fun saveAllOpenFiles() {
         val tabs = tabManager.tabsSnapshot
         if (tabs.isEmpty()) return
+        var buildGradleSaved = false
         for (tab in tabs) {
             storageModule.writeFile(tab.id, tab.content)
+            if (tab.id == "app/build.gradle") {
+                buildGradleSaved = true
+            }
         }
         tabManager.markAllTabsSaved()
         transientBanner = "Saved all ${tabs.size} open file(s)"
         syncState(computeCompletions = false, forceCompletions = false)
+        if (buildGradleSaved) {
+            warmUpCompletionIndexAsync()
+        }
     }
 
     fun runProjectBuild() {
