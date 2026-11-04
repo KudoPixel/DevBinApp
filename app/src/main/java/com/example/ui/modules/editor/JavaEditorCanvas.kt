@@ -72,6 +72,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -590,11 +591,9 @@ fun JavaEditorCanvas(
                     .testTag("java_editor_zoom_container")
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(verticalScrollState)
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    // Viewport-Virtualized Single-Canvas Gutter (O(visible lines) rendering, 1 LayoutNode)
+                    // Viewport-Virtualized Single-Canvas Gutter (O(visible lines) rendering, viewport-bounded height)
                     VirtualizedEditorGutter(
                         totalLines = totalLines,
                         currentLine = currentLine,
@@ -616,11 +615,22 @@ fun JavaEditorCanvas(
                     val estimatedContentWidthDp = remember(lineIndex.maxLineCharLength, scaledCodeFontDp, codeViewportWidthDp) {
                         val charWidthDp = scaledCodeFontDp * 0.62f
                         maxOf(
-                            (charWidthDp * (lineIndex.maxLineCharLength + 8)).coerceAtLeast(360.dp),
-                            codeViewportWidthDp
+                            (charWidthDp * (lineIndex.maxLineCharLength + 8)).coerceIn(360.dp, 2000.dp),
+                            codeViewportWidthDp.coerceAtMost(2000.dp)
                         )
                     }
-                    val innerTextWidthDp = (estimatedContentWidthDp - 24.dp).coerceAtLeast(320.dp)
+                    val innerTextWidthDp = (estimatedContentWidthDp - 24.dp).coerceIn(320.dp, 1976.dp)
+                    val handleOffWindowCursorMove: (Int) -> Unit = { newCursor ->
+                        activeWindowComposition = null
+                        editState.fullSelStart = newCursor
+                        editState.fullSelEnd = newCursor
+                        editState.lastSentText = fullCodeText
+                        editState.lastSentCursor = newCursor
+                        fullSelectionStart = newCursor
+                        fullSelectionEnd = newCursor
+                        onCodeAndCursorChange(fullCodeText, newCursor)
+                        offWindowTapTicket++
+                    }
 
                     Box(
                         modifier = Modifier
@@ -647,42 +657,24 @@ fun JavaEditorCanvas(
                             minCanvasWidthDp = estimatedContentWidthDp
                         )
 
-                        // Layer 2: Virtual Top Spacer + Bounded 71-Line Active BasicTextField + Virtual Bottom Spacer
+                        // Layer 2: Chunked Virtual Top Spacers + Bounded Active BasicTextField + Chunked Virtual Bottom Spacers
                         Column(
                             modifier = Modifier
                                 .width(estimatedContentWidthDp)
+                                .fillMaxHeight()
+                                .verticalScroll(verticalScrollState)
                                 .padding(horizontal = 12.dp, vertical = 12.dp)
                         ) {
                             if (topSpacerLines > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(innerTextWidthDp)
-                                        .height(scaledLineRowHeightDp * topSpacerLines)
-                                        .pointerInput(lineIndex, windowStartLine, scaledLineRowHeightDp, scaledCodeFontSp) {
-                                            val moveToOffset: (Offset) -> Unit = { tapOffset ->
-                                                val rowHeightPx = scaledLineRowHeightDp.toPx().coerceAtLeast(1f)
-                                                val charAdvancePx = (scaledCodeFontSp.toPx() * 0.6f).coerceAtLeast(1f)
-                                                val clickedLine = ((tapOffset.y / rowHeightPx).toInt() + 1)
-                                                    .coerceIn(1, (windowStartLine - 1).coerceAtLeast(1))
-                                                val clickedCol = (tapOffset.x / charAdvancePx).roundToInt().coerceAtLeast(0)
-                                                val targetStart = lineIndex.lineStart(clickedLine)
-                                                val targetEnd = lineIndex.lineEnd(clickedLine)
-                                                val newCursor = (targetStart + clickedCol).coerceAtMost(targetEnd)
-                                                activeWindowComposition = null
-                                                editState.fullSelStart = newCursor
-                                                editState.fullSelEnd = newCursor
-                                                editState.lastSentText = fullCodeText
-                                                editState.lastSentCursor = newCursor
-                                                fullSelectionStart = newCursor
-                                                fullSelectionEnd = newCursor
-                                                onCodeAndCursorChange(fullCodeText, newCursor)
-                                                offWindowTapTicket++
-                                            }
-                                            detectTapGestures(
-                                                onTap = moveToOffset,
-                                                onLongPress = moveToOffset
-                                            )
-                                        }
+                                ChunkedVirtualLineSpacer(
+                                    startLineNumber = 1,
+                                    spacerLineCount = topSpacerLines,
+                                    maxValidLine = (windowStartLine - 1).coerceAtLeast(1),
+                                    innerTextWidthDp = innerTextWidthDp,
+                                    lineRowHeightDp = scaledLineRowHeightDp,
+                                    codeFontSp = scaledCodeFontSp,
+                                    lineIndex = lineIndex,
+                                    onTapMoveCursor = handleOffWindowCursorMove
                                 )
                             }
 
@@ -805,35 +797,15 @@ fun JavaEditorCanvas(
                             )
 
                             if (bottomSpacerLines > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(innerTextWidthDp)
-                                        .height(scaledLineRowHeightDp * bottomSpacerLines)
-                                        .pointerInput(lineIndex, windowEndLine, totalLines, scaledLineRowHeightDp, scaledCodeFontSp) {
-                                            val moveToOffset: (Offset) -> Unit = { tapOffset ->
-                                                val rowHeightPx = scaledLineRowHeightDp.toPx().coerceAtLeast(1f)
-                                                val charAdvancePx = (scaledCodeFontSp.toPx() * 0.6f).coerceAtLeast(1f)
-                                                val clickedLine = (windowEndLine + (tapOffset.y / rowHeightPx).toInt() + 1)
-                                                    .coerceIn((windowEndLine + 1).coerceAtMost(totalLines), totalLines)
-                                                val clickedCol = (tapOffset.x / charAdvancePx).roundToInt().coerceAtLeast(0)
-                                                val targetStart = lineIndex.lineStart(clickedLine)
-                                                val targetEnd = lineIndex.lineEnd(clickedLine)
-                                                val newCursor = (targetStart + clickedCol).coerceAtMost(targetEnd)
-                                                activeWindowComposition = null
-                                                editState.fullSelStart = newCursor
-                                                editState.fullSelEnd = newCursor
-                                                editState.lastSentText = fullCodeText
-                                                editState.lastSentCursor = newCursor
-                                                fullSelectionStart = newCursor
-                                                fullSelectionEnd = newCursor
-                                                onCodeAndCursorChange(fullCodeText, newCursor)
-                                                offWindowTapTicket++
-                                            }
-                                            detectTapGestures(
-                                                onTap = moveToOffset,
-                                                onLongPress = moveToOffset
-                                            )
-                                        }
+                                ChunkedVirtualLineSpacer(
+                                    startLineNumber = (windowEndLine + 1).coerceAtMost(totalLines),
+                                    spacerLineCount = bottomSpacerLines,
+                                    maxValidLine = totalLines,
+                                    innerTextWidthDp = innerTextWidthDp,
+                                    lineRowHeightDp = scaledLineRowHeightDp,
+                                    codeFontSp = scaledCodeFontSp,
+                                    lineIndex = lineIndex,
+                                    onTapMoveCursor = handleOffWindowCursorMove
                                 )
                             }
                         }
@@ -1034,10 +1006,62 @@ fun JavaEditorCanvas(
     }
 }
 
+private const val MAX_LINES_PER_SPACER_CHUNK = 150
+
+/**
+ * Splits large virtual line spacers into safe chunks of at most [MAX_LINES_PER_SPACER_CHUNK] lines
+ * so that no single `Modifier.height(...)` (`SizeNode`) ever exceeds Jetpack Compose's 18-bit/15-bit
+ * `Constraints` bit-packing limit (`262,142` / `32,766` px), even on files with 10,000+ lines.
+ */
+@Composable
+private fun ChunkedVirtualLineSpacer(
+    startLineNumber: Int,
+    spacerLineCount: Int,
+    maxValidLine: Int,
+    innerTextWidthDp: Dp,
+    lineRowHeightDp: Dp,
+    codeFontSp: TextUnit,
+    lineIndex: EditorLineIndex,
+    onTapMoveCursor: (Int) -> Unit
+) {
+    if (spacerLineCount <= 0) return
+    val fullChunks = spacerLineCount / MAX_LINES_PER_SPACER_CHUNK
+    val remainderLines = spacerLineCount % MAX_LINES_PER_SPACER_CHUNK
+    val totalChunks = fullChunks + if (remainderLines > 0) 1 else 0
+
+    for (chunkIdx in 0 until totalChunks) {
+        val chunkLineOffset = chunkIdx * MAX_LINES_PER_SPACER_CHUNK
+        val chunkLines = if (chunkIdx < fullChunks) MAX_LINES_PER_SPACER_CHUNK else remainderLines
+        val chunkStartLine = startLineNumber + chunkLineOffset
+        Box(
+            modifier = Modifier
+                .width(innerTextWidthDp)
+                .height(lineRowHeightDp * chunkLines)
+                .pointerInput(lineIndex, chunkStartLine, chunkLines, maxValidLine, lineRowHeightDp, codeFontSp) {
+                    val moveToOffset: (Offset) -> Unit = { tapOffset ->
+                        val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
+                        val charAdvancePx = (codeFontSp.toPx() * 0.6f).coerceAtLeast(1f)
+                        val clickedLine = (chunkStartLine + (tapOffset.y / rowHeightPx).toInt())
+                            .coerceIn(chunkStartLine, (chunkStartLine + chunkLines - 1).coerceAtMost(maxValidLine))
+                        val clickedCol = (tapOffset.x / charAdvancePx).roundToInt().coerceAtLeast(0)
+                        val targetStart = lineIndex.lineStart(clickedLine)
+                        val targetEnd = lineIndex.lineEnd(clickedLine)
+                        val newCursor = (targetStart + clickedCol).coerceAtMost(targetEnd)
+                        onTapMoveCursor(newCursor)
+                    }
+                    detectTapGestures(
+                        onTap = moveToOffset,
+                        onLongPress = moveToOffset
+                    )
+                }
+        )
+    }
+}
+
 /**
  * Single-node viewport-culled code canvas renderer for lines outside the active BasicTextField window.
- * Tokenizes and draws only the ~35 visible lines currently inside the scroll viewport using native Canvas Paint,
- * enabling 120 FPS scrolling across files with thousands of lines.
+ * Uses viewport-bounded height (`fillMaxHeight()`) and translates by `verticalScrollState.value` in `onDraw`
+ * so `Constraints` never overflow on arbitrarily large files.
  */
 @Composable
 private fun VirtualizedOffWindowCodeCanvas(
@@ -1054,7 +1078,6 @@ private fun VirtualizedOffWindowCodeCanvas(
     val totalLines = lineIndex.lineCount
     val verticalPaddingDp = 12.dp
     val horizontalPaddingDp = 12.dp
-    val totalHeightDp = verticalPaddingDp * 2 + lineRowHeightDp * totalLines
 
     val activeRowTint = remember { FlatPurpleSurface.copy(alpha = 0.22f) }
     val lexer = remember { JavaFastLexer() }
@@ -1079,22 +1102,25 @@ private fun VirtualizedOffWindowCodeCanvas(
     Canvas(
         modifier = Modifier
             .width(minCanvasWidthDp)
-            .height(totalHeightDp)
+            .fillMaxHeight()
+            .clipToBounds()
     ) {
         val topPadPx = verticalPaddingDp.toPx()
         val leftPadPx = horizontalPaddingDp.toPx()
         val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
         val scrollY = verticalScrollState.value.toFloat()
         val vpHeightPx = viewportHeightPxProvider()
-        val effectiveViewportPx = if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
+        val effectiveViewportPx = if (size.height > 0f) size.height else if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
 
-        // 1. Highlight active cursor row
-        val activeRowTopY = topPadPx + (currentLine - 1) * rowHeightPx
-        drawRect(
-            color = activeRowTint,
-            topLeft = Offset(0f, activeRowTopY),
-            size = Size(size.width, rowHeightPx)
-        )
+        // 1. Highlight active cursor row in viewport coordinates
+        val activeRowTopY = topPadPx + (currentLine - 1) * rowHeightPx - scrollY
+        if (activeRowTopY + rowHeightPx >= 0f && activeRowTopY <= effectiveViewportPx) {
+            drawRect(
+                color = activeRowTint,
+                topLeft = Offset(0f, activeRowTopY),
+                size = Size(size.width, rowHeightPx)
+            )
+        }
 
         val firstVisibleLine = (((scrollY - topPadPx) / rowHeightPx).toInt() - 3).coerceIn(1, totalLines)
         val lastVisibleLine = (((scrollY + effectiveViewportPx - topPadPx) / rowHeightPx).toInt() + 4).coerceIn(firstVisibleLine, totalLines)
@@ -1115,7 +1141,7 @@ private fun VirtualizedOffWindowCodeCanvas(
             val lineStr = lineIndex.getLineText(lineNum)
             if (lineStr.isEmpty()) continue
 
-            val baselineY = topPadPx + (lineNum - 1) * rowHeightPx + baselineOffset
+            val baselineY = topPadPx + (lineNum - 1) * rowHeightPx + baselineOffset - scrollY
             val spans = lineIndex.getLineTokens(lineNum, lexer)
 
             for (idx in 0 until spans.size) {
@@ -1146,8 +1172,8 @@ private fun VirtualizedOffWindowCodeCanvas(
 
 /**
  * Single-node viewport-culled gutter renderer.
- * Draws only the lines currently visible in the scroll viewport using native Canvas Paint,
- * eliminating thousands of Compose Row/Text LayoutNodes when opening large files.
+ * Uses viewport-bounded height (`fillMaxHeight()`) and translates by `verticalScrollState.value` in `onDraw`
+ * so `Constraints` never overflow when opening large files.
  */
 @Composable
 private fun VirtualizedEditorGutter(
@@ -1162,7 +1188,6 @@ private fun VirtualizedEditorGutter(
     gutterTagSp: TextUnit
 ) {
     val verticalPaddingDp = 12.dp
-    val totalHeightDp = verticalPaddingDp * 2 + lineRowHeightDp * totalLines
 
     val activeHighlightColor = remember { FlatPurpleSurface.copy(alpha = 0.65f) }
     val activeLineNumberArgb = remember { FlatPurple.toArgb() }
@@ -1193,8 +1218,9 @@ private fun VirtualizedEditorGutter(
     Canvas(
         modifier = Modifier
             .width(gutterWidthDp)
-            .height(totalHeightDp)
+            .fillMaxHeight()
             .background(DarkGrayGutter)
+            .clipToBounds()
     ) {
         val topPadPx = verticalPaddingDp.toPx()
         val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
@@ -1202,7 +1228,7 @@ private fun VirtualizedEditorGutter(
 
         val scrollY = verticalScrollState.value.toFloat()
         val vpHeightPx = viewportHeightPxProvider()
-        val effectiveViewportPx = if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
+        val effectiveViewportPx = if (size.height > 0f) size.height else if (vpHeightPx > 0) vpHeightPx.toFloat() else 2400f
 
         val firstVisibleLine = (((scrollY - topPadPx) / rowHeightPx).toInt() - 3).coerceIn(1, totalLines)
         val lastVisibleLine = (((scrollY + effectiveViewportPx - topPadPx) / rowHeightPx).toInt() + 4).coerceIn(firstVisibleLine, totalLines)
@@ -1229,7 +1255,7 @@ private fun VirtualizedEditorGutter(
         val nativeCanvas = drawContext.canvas.nativeCanvas
 
         for (lineNum in firstVisibleLine..lastVisibleLine) {
-            val rowTopY = topPadPx + (lineNum - 1) * rowHeightPx
+            val rowTopY = topPadPx + (lineNum - 1) * rowHeightPx - scrollY
             val isCurrent = lineNum == currentLine
 
             if (isCurrent) {
