@@ -49,7 +49,8 @@ enum class DevBinActiveScreen {
     SETTINGS,
     GRADLE_SETTINGS,
     JAVA_SETTINGS,
-    PACKAGE_MANAGER_SETTINGS
+    PACKAGE_MANAGER_SETTINGS,
+    XML_LAYOUT_DESIGNER
 }
 
 /**
@@ -2089,6 +2090,29 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 "    public $className() {\n" +
                 "    }\n" +
                 "}\n"
+        } else if (fileName.endsWith(".xml", ignoreCase = true) &&
+            (targetFolder.contains("layout", ignoreCase = true) ||
+                fileName.startsWith("activity_", ignoreCase = true) ||
+                fileName.startsWith("fragment_", ignoreCase = true) ||
+                fileName.startsWith("item_", ignoreCase = true) ||
+                fileName.startsWith("dialog_", ignoreCase = true) ||
+                fileName.startsWith("layout_", ignoreCase = true))
+        ) {
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+                "    android:layout_width=\"match_parent\"\n" +
+                "    android:layout_height=\"match_parent\"\n" +
+                "    android:orientation=\"vertical\"\n" +
+                "    android:gravity=\"center\"\n" +
+                "    android:padding=\"24dp\">\n\n" +
+                "    <TextView\n" +
+                "        android:id=\"@+id/title_text\"\n" +
+                "        android:layout_width=\"wrap_content\"\n" +
+                "        android:layout_height=\"wrap_content\"\n" +
+                "        android:text=\"Hello Layout\"\n" +
+                "        android:textSize=\"20sp\"\n" +
+                "        android:textStyle=\"bold\" />\n\n" +
+                "</LinearLayout>\n"
         } else {
             ""
         }
@@ -2310,6 +2334,26 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         syncState(computeCompletions = false, forceCompletions = false)
     }
 
+    fun openXmlLayoutDesignerScreen() {
+        val active = tabManager.activeTab ?: return
+        if (!com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.isXmlLayoutFile(active.id, active.content)) {
+            return
+        }
+        currentScreen = DevBinActiveScreen.XML_LAYOUT_DESIGNER
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun navigateBackFromXmlLayoutDesigner() {
+        currentScreen = DevBinActiveScreen.WORKSPACE
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun updateXmlFromLayoutDesigner(updatedXml: String) {
+        val active = tabManager.activeTab ?: return
+        tabManager.updateActiveBuffer(updatedXml, updatedXml.length.coerceAtMost(active.cursorIndex))
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
     fun openBuildLogsFromSettings() {
         ZshManager.currentTerminalViewMode = 0
         currentScreen = DevBinActiveScreen.WORKSPACE
@@ -2325,6 +2369,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             DevBinActiveScreen.PACKAGE_MANAGER_SETTINGS -> DevBinActiveScreen.SETTINGS
             DevBinActiveScreen.SETTINGS -> DevBinActiveScreen.WORKSPACE
             DevBinActiveScreen.TERMINAL -> DevBinActiveScreen.WORKSPACE
+            DevBinActiveScreen.XML_LAYOUT_DESIGNER -> DevBinActiveScreen.WORKSPACE
             DevBinActiveScreen.WORKSPACE -> DevBinActiveScreen.WORKSPACE
         }
         syncState(computeCompletions = false, forceCompletions = false)

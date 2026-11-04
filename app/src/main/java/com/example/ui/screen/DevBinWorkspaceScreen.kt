@@ -24,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.modules.editor.JavaEditorCanvas
 import com.example.ui.modules.filemanager.BottomFileManagerSheet
+import com.example.ui.modules.layoutdesigner.XmlLayoutDesignerScreen
+import com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer
 import com.example.ui.modules.settings.DevBinSettingsScreen
 import com.example.ui.modules.settings.GradleSettingsScreen
 import com.example.ui.modules.settings.JavaSettingsScreen
@@ -156,7 +158,26 @@ fun DevBinWorkspaceScreen(
                     )
                 }
 
+                DevBinActiveScreen.XML_LAYOUT_DESIGNER -> {
+                    XmlLayoutDesignerScreen(
+                        activeFileName = state.activeFileName,
+                        activeFilePath = state.activeTabId,
+                        xmlContent = state.activeCodeContent,
+                        canUndo = state.canUndo,
+                        canRedo = state.canRedo,
+                        statusBannerMessage = state.statusBannerMessage,
+                        onXmlContentChanged = ideViewModel::updateXmlFromLayoutDesigner,
+                        onSaveXmlFile = ideViewModel::saveActiveFile,
+                        onUndo = ideViewModel::undo,
+                        onRedo = ideViewModel::redo,
+                        onNavigateBack = ideViewModel::navigateBackFromXmlLayoutDesigner
+                    )
+                }
+
                 DevBinActiveScreen.WORKSPACE -> {
+                    val isXmlLayoutActive = remember(state.activeTabId, state.activeCodeContent) {
+                        XmlLayoutParserSerializer.isXmlLayoutFile(state.activeTabId, state.activeCodeContent)
+                    }
                     Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -168,6 +189,8 @@ fun DevBinWorkspaceScreen(
                                 hasActiveProject = state.hasActiveProject,
                                 isBuilding = state.isBuilding,
                                 onRunBuild = ideViewModel::runProjectBuild,
+                                showXmlLayoutDesignerButton = isXmlLayoutActive,
+                                onOpenXmlLayoutDesigner = ideViewModel::openXmlLayoutDesignerScreen,
                                 onOpenTerminal = ideViewModel::openTerminalScreen,
                                 onOpenSettings = ideViewModel::openSettingsScreen
                             )

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.DesignServices
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
@@ -48,13 +49,14 @@ import com.example.ui.theme.DarkGraySurface
 import com.example.ui.theme.DarkGraySurfaceElevated
 import com.example.ui.theme.FlatBlue
 import com.example.ui.theme.FlatGreen
+import com.example.ui.theme.FlatPurpleBright
 import com.example.ui.theme.TextHighContrast
 import com.example.ui.theme.TextMediumContrast
 
 /**
  * Isolated Top Header Bar module for DevBin IDE.
- * Responsibility: Render application logo, title, active project name, Play build trigger button,
- * and More Options button (containing Terminal and Settings) at the rightmost end of the top bar.
+ * Responsibility: Render application logo, title, active project name, XML Layout Designer button (when active file is an XML layout),
+ * Play build trigger button, and More Options button (containing Terminal and Settings) at the rightmost end of the top bar.
  */
 @Composable
 fun DevBinHeaderBar(
@@ -62,6 +64,8 @@ fun DevBinHeaderBar(
     hasActiveProject: Boolean,
     isBuilding: Boolean,
     onRunBuild: () -> Unit,
+    showXmlLayoutDesignerButton: Boolean = false,
+    onOpenXmlLayoutDesigner: () -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -132,6 +136,22 @@ fun DevBinHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (showXmlLayoutDesignerButton) {
+                    IconButton(
+                        onClick = onOpenXmlLayoutDesigner,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("open_xml_layout_designer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DesignServices,
+                            contentDescription = "Visual XML Layout Designer",
+                            tint = FlatPurpleBright,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = onRunBuild,
                     enabled = !isBuilding,

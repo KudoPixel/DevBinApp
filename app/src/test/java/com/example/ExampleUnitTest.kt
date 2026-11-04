@@ -192,4 +192,60 @@ export OLD_DUPLICATE="1"
       tempRoot.deleteRecursively()
     }
   }
+
+  @Test
+  fun xmlLayoutDesigner_parsesAddsEditsAndSerializesLayoutXml() {
+    val sampleXml = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/greeting_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Hello, World!"
+        android:textSize="18sp" />
+
+</LinearLayout>
+"""
+    assertTrue(
+      com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.isXmlLayoutFile(
+        "app/src/main/res/layout/activity_main.xml",
+        sampleXml
+      )
+    )
+    assertFalse(
+      com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.isXmlLayoutFile(
+        "app/src/main/AndroidManifest.xml",
+        "<manifest />"
+      )
+    )
+
+    val root = com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.parseXmlToTree(sampleXml)
+    assertEquals("LinearLayout", root.tag)
+    assertEquals(1, root.children.size)
+    assertEquals("greeting_text", root.children[0].androidId)
+
+    val buttonSpec = com.example.ui.modules.layoutdesigner.AndroidWidgetCatalog.allSpecs.first { it.specId == "button" }
+    val newBtnNode = com.example.ui.modules.layoutdesigner.AndroidWidgetCatalog.createNodeFromSpec(buttonSpec, root)
+    val treeWithBtn = com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.addChildToContainerOrParent(
+      root = root,
+      selectedNodeId = root.id,
+      newChild = newBtnNode
+    )
+    assertEquals(2, treeWithBtn.children.size)
+
+    val editedTree = com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.updateNodeAttribute(
+      root = treeWithBtn,
+      targetId = newBtnNode.id,
+      attrName = "android:text",
+      attrValue = "Submit Now"
+    )
+    val serialized = com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer.serializeToXml(editedTree)
+    assertTrue(serialized.contains("<Button"))
+    assertTrue(serialized.contains("android:text=\"Submit Now\""))
+  }
 }
