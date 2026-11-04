@@ -27,6 +27,7 @@ import com.example.ui.modules.filemanager.BottomFileManagerSheet
 import com.example.ui.modules.settings.DevBinSettingsScreen
 import com.example.ui.modules.settings.GradleSettingsScreen
 import com.example.ui.modules.settings.JavaSettingsScreen
+import com.example.ui.modules.settings.PackageManagerSettingsScreen
 import com.example.ui.modules.tabbar.OpenFilesTabStrip
 import com.example.ui.modules.terminal.DedicatedTerminalScreen
 import com.example.ui.modules.topbar.DevBinHeaderBar
@@ -38,7 +39,7 @@ import com.example.ui.theme.DarkGraySurface
 /**
  * Primary DevBin IDE Screen.
  * Responsibility: Compose the isolated Header (with Play build button & Settings button), Open-Files Tab Bar,
- * Java Code Editor Canvas, Swipeable Bottom-Up Sheet, and dedicated Settings / Gradle Settings / Java Settings screens.
+ * Java Code Editor Canvas, Swipeable Bottom-Up Sheet, and dedicated Settings / Gradle Settings / Java Settings / Package Manager screens.
  */
 @Composable
 fun DevBinWorkspaceScreen(
@@ -74,11 +75,23 @@ fun DevBinWorkspaceScreen(
                 }
 
                 DevBinActiveScreen.SETTINGS -> {
+                    val installedCount = listOf(
+                        state.isOpenJdk25Installed,
+                        state.isGradleInstalled,
+                        state.isAndroidSdkInstalled,
+                        state.isAapt2Installed,
+                        state.isZshInstalled,
+                        state.isCurlInstalled,
+                        state.isGitInstalled
+                    ).count { it }
                     DevBinSettingsScreen(
                         settings = state.toolchainSettings,
                         onNavigateBack = ideViewModel::navigateBackFromSettings,
                         onOpenGradleSettings = ideViewModel::openGradleSettingsScreen,
-                        onOpenJavaSettings = ideViewModel::openJavaSettingsScreen
+                        onOpenJavaSettings = ideViewModel::openJavaSettingsScreen,
+                        installedPackageCount = installedCount,
+                        totalPackageCount = 7,
+                        onOpenPackageManagerSettings = ideViewModel::openPackageManagerSettingsScreen
                     )
                 }
 
@@ -103,6 +116,43 @@ fun DevBinWorkspaceScreen(
                         onJavaInitialHeapChanged = ideViewModel::updateJavaInitialHeapMb,
                         onJavaMetaspaceChanged = ideViewModel::updateJavaMetaspaceMb,
                         onResetDefaults = ideViewModel::resetToolchainSettingsToDefaults
+                    )
+                }
+
+                DevBinActiveScreen.PACKAGE_MANAGER_SETTINGS -> {
+                    PackageManagerSettingsScreen(
+                        isOpenJdk25Installed = state.isOpenJdk25Installed,
+                        isOpenJdk25Installing = state.isOpenJdk25Installing,
+                        onDownloadOpenJdk25 = { ideViewModel.installOpenJdk25Toolchain(openSheet = false) },
+                        onDeleteOpenJdk25 = ideViewModel::uninstallOpenJdk25Toolchain,
+                        isGradleInstalled = state.isGradleInstalled,
+                        isGradleInstalling = state.isGradleInstalling,
+                        onDownloadGradle = { ideViewModel.installGradleToolchain(openSheet = false) },
+                        onDeleteGradle = ideViewModel::uninstallGradleToolchain,
+                        isAndroidSdkInstalled = state.isAndroidSdkInstalled,
+                        isAndroidSdkInstalling = state.isAndroidSdkInstalling,
+                        onDownloadAndroidSdk = { ideViewModel.installAndroidSdkPackage(openSheet = false) },
+                        onDeleteAndroidSdk = ideViewModel::uninstallAndroidSdkPackage,
+                        isAapt2Installed = state.isAapt2Installed,
+                        isAapt2Installing = state.isAapt2Installing,
+                        onDownloadAapt2 = { ideViewModel.installAapt2Package(openSheet = false) },
+                        onDeleteAapt2 = ideViewModel::uninstallAapt2Package,
+                        isZshInstalled = state.isZshInstalled,
+                        isZshInstalling = state.isZshInstalling,
+                        onDownloadZsh = { ideViewModel.installZshToolchain(openSheet = false) },
+                        onDeleteZsh = ideViewModel::uninstallZshToolchain,
+                        isCurlInstalled = state.isCurlInstalled,
+                        isCurlInstalling = state.isCurlInstalling,
+                        onDownloadCurl = { ideViewModel.installCurlToolchain(openSheet = false) },
+                        onDeleteCurl = ideViewModel::uninstallCurlToolchain,
+                        isGitInstalled = state.isGitInstalled,
+                        isGitInstalling = state.isGitInstalling,
+                        onDownloadGit = { ideViewModel.installGitToolchain(openSheet = false) },
+                        onDeleteGit = ideViewModel::uninstallGitToolchain,
+                        statusBannerMessage = state.statusBannerMessage,
+                        latestBuildLogLine = state.terminalLogs.lastOrNull()?.text,
+                        onOpenBuildLogs = ideViewModel::openBuildLogsFromSettings,
+                        onNavigateBack = ideViewModel::navigateBackFromSettings
                     )
                 }
 
@@ -223,6 +273,19 @@ fun DevBinWorkspaceScreen(
                             isSmokeTestRunning = state.isSmokeTestRunning,
                             onInstallAndroidSdk = onInstallAndroidSdkCallback,
                             onRunSmokeTest = onRunSmokeTestCallback,
+                            isOpenProjectBrowserActive = state.isOpenProjectBrowserActive,
+                            workspaceItems = state.workspaceItems,
+                            selectedWorkspaceId = state.selectedWorkspaceId,
+                            selectedWorkspaceName = state.selectedWorkspaceName,
+                            workspaceRelativePath = state.workspaceRelativePath,
+                            workspaceDirectoryNodes = state.workspaceDirectoryNodes,
+                            onOpenProjectBrowser = ideViewModel::openProjectBrowser,
+                            onCloseProjectBrowser = ideViewModel::closeProjectBrowser,
+                            onSelectWorkspace = ideViewModel::selectWorkspaceInBrowser,
+                            onEnterWorkspaceDirectory = ideViewModel::enterWorkspaceDirectory,
+                            onNavigateUpWorkspaceDirectory = ideViewModel::navigateUpWorkspaceDirectory,
+                            onAddSafWorkspace = ideViewModel::addSafWorkspaceUri,
+                            onConfirmOpenWorkspaceDirectory = ideViewModel::confirmOpenCurrentWorkspaceDirectory,
                             onDismiss = onDismissSheetCallback
                         )
                     }

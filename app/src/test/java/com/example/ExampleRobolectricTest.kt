@@ -645,4 +645,65 @@ class ExampleRobolectricTest {
             memberSuggestions.any { it.label == "toPercentage" }
         )
     }
+
+    @Test
+    fun `open project browser lists workspaces persists saf folders and opens confirmed directory as project home`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.ui.state.DevBinIdeViewModel(app)
+
+        // Create two projects so Default Workspace has multiple folders
+        viewModel.createProjectFromTemplate("AlphaProject", "com.devbin.alpha")
+        viewModel.createProjectFromTemplate("BetaProject", "com.devbin.beta")
+        viewModel.closeActiveProject()
+        assertFalse(viewModel.uiState.value.hasActiveProject)
+
+        // 1. Open Project Browser starts at Workspaces list (not directly inside default workspace)
+        viewModel.openProjectBrowser()
+        assertTrue(viewModel.uiState.value.isOpenProjectBrowserActive)
+        assertEquals("", viewModel.uiState.value.selectedWorkspaceId)
+        assertTrue(viewModel.uiState.value.workspaceItems.any {
+            it.id == PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID && it.name == "Default Workspace"
+        })
+
+        // 2. Select Default Workspace -> lists both AlphaProject and BetaProject directories
+        viewModel.selectWorkspaceInBrowser(PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID)
+        assertEquals(PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID, viewModel.uiState.value.selectedWorkspaceId)
+        val defaultDirs = viewModel.uiState.value.workspaceDirectoryNodes
+        assertTrue(defaultDirs.any { it.name == "AlphaProject" && it.isDirectory })
+        assertTrue(defaultDirs.any { it.name == "BetaProject" && it.isDirectory })
+
+        // 3. Enter AlphaProject folder and confirm -> opens AlphaProject as Project Home
+        viewModel.enterWorkspaceDirectory("AlphaProject")
+        assertEquals("AlphaProject", viewModel.uiState.value.workspaceRelativePath)
+        viewModel.confirmOpenCurrentWorkspaceDirectory()
+
+        assertFalse(viewModel.uiState.value.isOpenProjectBrowserActive)
+        assertTrue(viewModel.uiState.value.hasActiveProject)
+        assertEquals("AlphaProject", viewModel.uiState.value.currentProjectName)
+        assertEquals("com.devbin.alpha", viewModel.uiState.value.currentPackageName)
+        assertTrue(viewModel.uiState.value.directoryNodes.any { it.name == "app" && it.isDirectory })
+
+        // 4. Add an external SAF workspace directory and verify it persists across restarts
+        val externalSafDir = File(app.filesDir, "simulated_saf_storage/MyExternalProjects").apply {
+            File(this, "CustomSafApp/src").mkdirs()
+            File(this, "CustomSafApp/README.md").writeText("# Custom SAF Project")
+        }
+        val safUri = android.net.Uri.fromFile(externalSafDir)
+        viewModel.openProjectBrowser()
+        viewModel.addSafWorkspaceUri(safUri)
+
+        val reloadedStorage = PrivateProjectStorageModule(app, app.filesDir)
+        assertTrue(reloadedStorage.listWorkspaces().any { it.isSaf && it.uriString == safUri.toString() })
+
+        // 5. Select the SAF workspace, enter CustomSafApp, and confirm -> opens CustomSafApp as Project Home
+        val safWorkspaceId = "saf:$safUri"
+        viewModel.selectWorkspaceInBrowser(safWorkspaceId)
+        assertTrue(viewModel.uiState.value.workspaceDirectoryNodes.any { it.name == "CustomSafApp" })
+        viewModel.enterWorkspaceDirectory("CustomSafApp")
+        viewModel.confirmOpenCurrentWorkspaceDirectory()
+
+        assertTrue(viewModel.uiState.value.hasActiveProject)
+        assertEquals("CustomSafApp", viewModel.uiState.value.currentProjectName)
+        assertTrue(viewModel.uiState.value.directoryNodes.any { it.name == "README.md" })
+    }
 }

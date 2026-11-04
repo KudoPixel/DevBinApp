@@ -48,7 +48,8 @@ enum class DevBinActiveScreen {
     TERMINAL,
     SETTINGS,
     GRADLE_SETTINGS,
-    JAVA_SETTINGS
+    JAVA_SETTINGS,
+    PACKAGE_MANAGER_SETTINGS
 }
 
 /**
@@ -97,9 +98,21 @@ data class DevBinWorkspaceUiState(
     val isAndroidSdkInstalling: Boolean = false,
     val isAapt2Installed: Boolean = false,
     val isAapt2Installing: Boolean = false,
+    val isZshInstalled: Boolean = false,
+    val isZshInstalling: Boolean = false,
+    val isCurlInstalled: Boolean = false,
+    val isCurlInstalling: Boolean = false,
+    val isGitInstalled: Boolean = false,
+    val isGitInstalling: Boolean = false,
     val isSmokeTestRunning: Boolean = false,
     val activeScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE,
-    val toolchainSettings: ToolchainSettingsManager.ToolchainSettings = ToolchainSettingsManager.ToolchainSettings.defaults()
+    val toolchainSettings: ToolchainSettingsManager.ToolchainSettings = ToolchainSettingsManager.ToolchainSettings.defaults(),
+    val isOpenProjectBrowserActive: Boolean = false,
+    val workspaceItems: List<PrivateProjectStorageModule.WorkspaceItem> = emptyList(),
+    val selectedWorkspaceId: String = "",
+    val selectedWorkspaceName: String = "",
+    val workspaceRelativePath: String = "",
+    val workspaceDirectoryNodes: List<VfsNode> = emptyList()
 )
 
 /**
@@ -109,7 +122,7 @@ data class DevBinWorkspaceUiState(
  */
 class DevBinIdeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val storageModule = PrivateProjectStorageModule(application.filesDir)
+    private val storageModule = PrivateProjectStorageModule(application, application.filesDir)
     private val tabManager = TabBufferManager()
     private val codeAnalyzer = JavaCodeAnalyzer()
     private val sourceFormatter = JavaSourceFormatter()
@@ -127,6 +140,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private var currentZoomScale: Float = ZoomScaleController.DEFAULT_SCALE
     private var isFileSheetVisible: Boolean = false
     private var currentSheetPage: Int = 0
+    private var isOpenProjectBrowserActive: Boolean = false
+    private var selectedWorkspaceId: String = ""
+    private var workspaceRelativePath: String = ""
     private var isBuildRunning: Boolean = false
     private var buildLogs: List<TerminalLogEntry> = emptyList()
     private var buildTranscript: String = ""
@@ -146,6 +162,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private var isAndroidSdkInstalling: Boolean = false
     private var isAapt2Installing: Boolean = false
     private var isSmokeTestRunning: Boolean = false
+    private var isZshInstalling: Boolean = false
     private var isCurlInstalling: Boolean = false
     private var isGitInstalling: Boolean = false
     private var currentScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE
@@ -201,17 +218,75 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun createProjectFromTemplate(rawProjectName: String, rawPackageName: String) {
+    fun createProjectFromTemplate(
+        rawProjectName: String,
+        rawPackageName: String,
+        workspaceId: String = PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID
+    ) {
         val blueprint = ProjectTemplateBlueprint(rawProjectName, rawPackageName)
         val entries = templateModule.generateProjectEntries(blueprint)
         val mainActivityPath = templateModule.getMainActivityPath(blueprint)
 
+        val targetWorkspace = storageModule.findWorkspaceById(workspaceId)
+        val workspaceTitle = targetWorkspace?.name ?: "Default Workspace"
+        val isSafContentWorkspace = targetWorkspace != null &&
+            targetWorkspace.isSaf &&
+            !targetWorkspace.uriString.startsWith("file:")
+
         tabManager.clearAll()
-        storageModule.initializeAndActivateProject(blueprint, entries, mainActivityPath)
+        isOpenProjectBrowserActive = false
+        selectedWorkspaceId = ""
+        workspaceRelativePath = ""
         currentDirectoryPath = ""
         currentSearchQuery = ""
         builtApkRelPath = ""
         pendingApkInstallInfo = null
+
+        if (isSafContentWorkspace) {
+            transientBanner = "Creating project ${blueprint.projectName} in $workspaceTitle..."
+            syncState(computeCompletions = false, forceCompletions = false)
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    storageModule.initializeAndActivateProject(
+                        workspaceId,
+                        blueprint,
+                        entries,
+                        mainActivityPath
+                    )
+                    val mainNode = storageModule.getNode(mainActivityPath)
+                    val mainContent = if (mainNode != null) {
+                        storageModule.readFile(mainNode.path)
+                    } else {
+                        entries.firstOrNull {
+                            PrivateProjectStorageModule.normalizeRelativePath(it.relativePath) ==
+                                PrivateProjectStorageModule.normalizeRelativePath(mainActivityPath)
+                        }?.content.orEmpty()
+                    }
+                    withContext(Dispatchers.Main) {
+                        val normMainPath = PrivateProjectStorageModule.normalizeRelativePath(mainActivityPath)
+                        val mainFileName = normMainPath.substringAfterLast('/')
+                        tabManager.openOrSelectTab(
+                            mainNode?.path ?: normMainPath,
+                            mainNode?.name ?: mainFileName,
+                            mainNode?.extension ?: "java",
+                            mainContent
+                        )
+                        isFileSheetVisible = false
+                        transientBanner = "Project ${blueprint.projectName} created in $workspaceTitle"
+                        syncState(computeCompletions = false, forceCompletions = false)
+                        warmUpCompletionIndexAsync()
+                    }
+                } catch (t: Throwable) {
+                    withContext(Dispatchers.Main) {
+                        transientBanner = "Failed to create project: ${t.message ?: "Storage error"}"
+                        syncState(computeCompletions = false, forceCompletions = false)
+                    }
+                }
+            }
+            return
+        }
+
+        storageModule.initializeAndActivateProject(workspaceId, blueprint, entries, mainActivityPath)
 
         val mainNode = storageModule.getNode(mainActivityPath)
         if (mainNode != null) {
@@ -223,7 +298,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
 
-        transientBanner = "Project ${blueprint.projectName} active in private storage"
+        transientBanner = "Project ${blueprint.projectName} created in $workspaceTitle"
         syncState(computeCompletions = false, forceCompletions = false)
         warmUpCompletionIndexAsync()
     }
@@ -238,12 +313,86 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         tabManager.clearAll()
         storageModule.closeActiveProject()
+        isOpenProjectBrowserActive = false
+        selectedWorkspaceId = ""
+        workspaceRelativePath = ""
         currentDirectoryPath = ""
         currentSearchQuery = ""
         builtApkRelPath = ""
         pendingApkInstallInfo = null
         transientBanner = "Project closed"
         syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun openProjectBrowser() {
+        isOpenProjectBrowserActive = true
+        selectedWorkspaceId = ""
+        workspaceRelativePath = ""
+        isFileSheetVisible = true
+        currentSheetPage = 0
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun closeProjectBrowser() {
+        isOpenProjectBrowserActive = false
+        selectedWorkspaceId = ""
+        workspaceRelativePath = ""
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun selectWorkspaceInBrowser(workspaceId: String) {
+        selectedWorkspaceId = workspaceId
+        workspaceRelativePath = ""
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun enterWorkspaceDirectory(relativeDirPath: String) {
+        workspaceRelativePath = PrivateProjectStorageModule.normalizeRelativePath(relativeDirPath)
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun navigateUpWorkspaceDirectory() {
+        if (workspaceRelativePath.isNotEmpty()) {
+            workspaceRelativePath = PrivateProjectStorageModule.extractParentPath(workspaceRelativePath)
+        } else {
+            selectedWorkspaceId = ""
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun addSafWorkspaceUri(treeUri: android.net.Uri) {
+        val added = storageModule.addSafWorkspace(getApplication(), treeUri)
+        isOpenProjectBrowserActive = true
+        if (added != null) {
+            transientBanner = "Workspace added: ${added.name}"
+        }
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun confirmOpenCurrentWorkspaceDirectory() {
+        if (selectedWorkspaceId.isEmpty()) return
+        if (storageModule.hasActiveProject()) {
+            for (tab in tabManager.tabsSnapshot) {
+                if (tab.isModified) {
+                    storageModule.writeFile(tab.id, tab.content)
+                }
+            }
+        }
+        val opened = storageModule.openWorkspaceDirectoryAsProject(selectedWorkspaceId, workspaceRelativePath)
+        if (!opened) return
+
+        tabManager.clearAll()
+        isOpenProjectBrowserActive = false
+        selectedWorkspaceId = ""
+        workspaceRelativePath = ""
+        currentDirectoryPath = ""
+        currentSearchQuery = ""
+        val candidateApk = ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH
+        builtApkRelPath = if (storageModule.getNode(candidateApk) != null) candidateApk else ""
+        pendingApkInstallInfo = null
+        transientBanner = "Opened project ${storageModule.activeProjectName}"
+        syncState(computeCompletions = false, forceCompletions = false)
+        warmUpCompletionIndexAsync()
     }
 
     fun selectMavenRepository(repository: MavenRepositorySource) {
@@ -514,13 +663,30 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun appendToBuildLog(entry: TerminalLogEntry) {
+        ZshManager.currentTerminalViewMode = 0
+        buildLogs = buildLogs + entry
+        buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
+        _uiState.value = _uiState.value.copy(
+            terminalLogs = buildLogs,
+            terminalTranscript = buildTranscript
+        )
+    }
+
     fun installOpenJdk25Toolchain(downloadUrl: String? = null, openSheet: Boolean = true) {
         if (isOpenJdk25Installing) return
         isOpenJdk25Installing = true
+        ZshManager.currentTerminalViewMode = 0
         if (openSheet) {
             isFileSheetVisible = true
             currentSheetPage = 1
         }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing OpenJDK 25.0.5 (ARM64) ==="
+            )
+        )
         syncState(computeCompletions = false, forceCompletions = false)
 
         val appContext = getApplication<Application>()
@@ -528,12 +694,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
@@ -548,8 +709,105 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 transientBanner = if (success) {
                     "OpenJDK 25.0.5 (ARM64) installed successfully!"
                 } else {
-                    "Failed to install OpenJDK 25.0.5. Check terminal log."
+                    "Failed to install OpenJDK 25.0.5. Check Build Log."
                 }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun uninstallOpenJdk25Toolchain() {
+        if (isOpenJdk25Installing) return
+        val filesDir = getApplication<Application>().filesDir
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling OpenJDK 25.0.5 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = OpenJdk25ToolchainManager.getInstance().uninstallOpenJdk25(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                transientBanner = if (removed) "OpenJDK 25.0.5 removed" else "Failed to remove OpenJDK 25.0.5"
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun installZshToolchain(openSheet: Boolean = false) {
+        if (isZshInstalling) return
+        isZshInstalling = true
+        ZshManager.currentTerminalViewMode = 0
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing Zsh 5.9.2 (ARM64) ==="
+            )
+        )
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var success = false
+            try {
+                success = com.example.core.zsh.ZshManager.installZshPackageOnly(appContext) { msg ->
+                    logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[zsh] $msg"))
+                }
+            } catch (e: Exception) {
+                logCallback.onLog(
+                    TerminalLogEntry(
+                        TerminalLogEntry.LineKind.STDERR,
+                        "[zsh] Failed to install Zsh: ${e.message}"
+                    )
+                )
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isZshInstalling = false
+                    transientBanner = if (success) {
+                        "Zsh 5.9.2 installed successfully!"
+                    } else {
+                        "Failed to install Zsh 5.9.2. Check Build Log."
+                    }
+                    syncState(computeCompletions = false, forceCompletions = false)
+                }
+            }
+        }
+    }
+
+    fun uninstallZshToolchain() {
+        if (isZshInstalling) return
+        val filesDir = getApplication<Application>().filesDir
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling Zsh 5.9.2 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = com.example.core.zsh.ZshManager.uninstallZsh(filesDir)
+            withContext(Dispatchers.Main) {
+                appendToBuildLog(
+                    TerminalLogEntry(
+                        if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
+                        if (removed) "[zsh] Uninstalled Zsh 5.9.2 from tools/zsh" else "[zsh] Failed to uninstall Zsh 5.9.2"
+                    )
+                )
+                transientBanner = if (removed) "Zsh 5.9.2 removed" else "Failed to remove Zsh 5.9.2"
                 syncState(computeCompletions = false, forceCompletions = false)
             }
         }
@@ -558,27 +816,30 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     fun installCurlToolchain(openSheet: Boolean = false) {
         if (isCurlInstalling) return
         isCurlInstalling = true
+        ZshManager.currentTerminalViewMode = 0
         if (openSheet) {
             isFileSheetVisible = true
             currentSheetPage = 1
         }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing cURL 8.23.0 (ARM64) ==="
+            )
+        )
         syncState(computeCompletions = false, forceCompletions = false)
 
         val appContext = getApplication<Application>()
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            var success = false
             try {
-                com.example.core.zsh.ZshManager.installCurlIfNeeded(appContext) { msg ->
+                success = com.example.core.zsh.ZshManager.installCurlIfNeeded(appContext) { msg ->
                     logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[curl] $msg"))
                 }
             } catch (e: Exception) {
@@ -591,8 +852,37 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             } finally {
                 withContext(Dispatchers.Main) {
                     isCurlInstalling = false
+                    transientBanner = if (success) {
+                        "cURL 8.23.0 installed successfully!"
+                    } else {
+                        "Failed to install cURL 8.23.0. Check Build Log."
+                    }
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
+            }
+        }
+    }
+
+    fun uninstallCurlToolchain() {
+        if (isCurlInstalling) return
+        val filesDir = getApplication<Application>().filesDir
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling cURL 8.23.0 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = com.example.core.zsh.ZshManager.uninstallCurl(filesDir)
+            withContext(Dispatchers.Main) {
+                appendToBuildLog(
+                    TerminalLogEntry(
+                        if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
+                        if (removed) "[curl] Uninstalled cURL 8.23.0 from tools/curl" else "[curl] Failed to uninstall cURL 8.23.0"
+                    )
+                )
+                transientBanner = if (removed) "cURL 8.23.0 removed" else "Failed to remove cURL 8.23.0"
+                syncState(computeCompletions = false, forceCompletions = false)
             }
         }
     }
@@ -600,27 +890,30 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     fun installGitToolchain(openSheet: Boolean = false) {
         if (isGitInstalling) return
         isGitInstalling = true
+        ZshManager.currentTerminalViewMode = 0
         if (openSheet) {
             isFileSheetVisible = true
             currentSheetPage = 1
         }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing Git 2.56.0 (ARM64) ==="
+            )
+        )
         syncState(computeCompletions = false, forceCompletions = false)
 
         val appContext = getApplication<Application>()
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            var success = false
             try {
-                com.example.core.zsh.ZshManager.installGitIfNeeded(appContext) { msg ->
+                success = com.example.core.zsh.ZshManager.installGitIfNeeded(appContext) { msg ->
                     logCallback.onLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[git] $msg"))
                 }
             } catch (e: Exception) {
@@ -633,8 +926,37 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             } finally {
                 withContext(Dispatchers.Main) {
                     isGitInstalling = false
+                    transientBanner = if (success) {
+                        "Git 2.56.0 installed successfully!"
+                    } else {
+                        "Failed to install Git 2.56.0. Check Build Log."
+                    }
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
+            }
+        }
+    }
+
+    fun uninstallGitToolchain() {
+        if (isGitInstalling) return
+        val filesDir = getApplication<Application>().filesDir
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling Git 2.56.0 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = com.example.core.zsh.ZshManager.uninstallGit(filesDir)
+            withContext(Dispatchers.Main) {
+                appendToBuildLog(
+                    TerminalLogEntry(
+                        if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
+                        if (removed) "[git] Uninstalled Git 2.56.0 from tools/git" else "[git] Failed to uninstall Git 2.56.0"
+                    )
+                )
+                transientBanner = if (removed) "Git 2.56.0 removed" else "Failed to remove Git 2.56.0"
+                syncState(computeCompletions = false, forceCompletions = false)
             }
         }
     }
@@ -650,12 +972,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
@@ -679,10 +996,17 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     fun installGradleToolchain(downloadUrl: String? = null, openSheet: Boolean = true) {
         if (isGradleInstalling) return
         isGradleInstalling = true
+        ZshManager.currentTerminalViewMode = 0
         if (openSheet) {
             isFileSheetVisible = true
             currentSheetPage = 1
         }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing Gradle 9.8.2 ==="
+            )
+        )
         syncState(computeCompletions = false, forceCompletions = false)
 
         val appContext = getApplication<Application>()
@@ -690,12 +1014,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
@@ -710,8 +1029,31 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 transientBanner = if (success) {
                     "Gradle 9.8.2 installed successfully!"
                 } else {
-                    "Failed to install Gradle 9.8.2. Check terminal log."
+                    "Failed to install Gradle 9.8.2. Check Build Log."
                 }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun uninstallGradleToolchain() {
+        if (isGradleInstalling) return
+        val filesDir = getApplication<Application>().filesDir
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling Gradle 9.8.2 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = GradleToolchainManager.getInstance().uninstallGradle(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                transientBanner = if (removed) "Gradle 9.8.2 removed" else "Failed to remove Gradle 9.8.2"
                 syncState(computeCompletions = false, forceCompletions = false)
             }
         }
@@ -728,12 +1070,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
@@ -754,10 +1091,145 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun installAndroidSdkPackage(openSheet: Boolean = false) {
+        if (isAndroidSdkInstalling) return
+        isAndroidSdkInstalling = true
+        ZshManager.currentTerminalViewMode = 0
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing Android SDK (API 36 & Build-Tools 36.0.0) ==="
+            )
+        )
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+        val jdkManager = OpenJdk25ToolchainManager.getInstance()
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!jdkManager.isJdkInstalled(filesDir)) {
+                jdkManager.installOpenJdk25(filesDir, null, logCallback)
+            }
+            val sdkOk = sdkManager.downloadAndExtractAndroidSdk(filesDir, logCallback)
+            val packagesOk = if (sdkOk) sdkManager.installSdkPackages(filesDir, logCallback) else false
+
+            withContext(Dispatchers.Main) {
+                isAndroidSdkInstalling = false
+                transientBanner = if (sdkOk && packagesOk) {
+                    "Android SDK installed successfully!"
+                } else {
+                    "Android SDK installation completed with notes. Check Build Log."
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun uninstallAndroidSdkPackage() {
+        if (isAndroidSdkInstalling) return
+        val filesDir = getApplication<Application>().filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling Android SDK ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = sdkManager.uninstallAndroidSdk(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                transientBanner = if (removed) "Android SDK removed" else "Failed to remove Android SDK"
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun installAapt2Package(openSheet: Boolean = false) {
+        if (isAapt2Installing) return
+        isAapt2Installing = true
+        ZshManager.currentTerminalViewMode = 0
+        if (openSheet) {
+            isFileSheetVisible = true
+            currentSheetPage = 1
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Downloading & Installing AAPT2 2.20 (ARM64) ==="
+            )
+        )
+        syncState(computeCompletions = false, forceCompletions = false)
+
+        val appContext = getApplication<Application>()
+        val filesDir = appContext.filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val aapt2Ok = sdkManager.downloadAndExtractAapt2(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                isAapt2Installing = false
+                transientBanner = if (aapt2Ok) {
+                    "AAPT2 installed successfully!"
+                } else {
+                    "Failed to install AAPT2. Check Build Log."
+                }
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
+    fun uninstallAapt2Package() {
+        if (isAapt2Installing) return
+        val filesDir = getApplication<Application>().filesDir
+        val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
+        val logCallback = LiveBuildLogCallback { entry ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(entry)
+            }
+        }
+        appendToBuildLog(
+            TerminalLogEntry(
+                TerminalLogEntry.LineKind.COMMAND,
+                "=== [Package Manager] Uninstalling AAPT2 ==="
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = sdkManager.uninstallAapt2(filesDir, logCallback)
+            withContext(Dispatchers.Main) {
+                transientBanner = if (removed) "AAPT2 removed" else "Failed to remove AAPT2"
+                syncState(computeCompletions = false, forceCompletions = false)
+            }
+        }
+    }
+
     fun installAndroidSdkAndAapt2(openSheet: Boolean = true) {
         if (isAndroidSdkInstalling || isAapt2Installing) return
         isAndroidSdkInstalling = true
         isAapt2Installing = true
+        ZshManager.currentTerminalViewMode = 0
         if (openSheet) {
             isFileSheetVisible = true
             currentSheetPage = 1
@@ -770,12 +1242,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val logCallback = LiveBuildLogCallback { entry ->
             viewModelScope.launch(Dispatchers.Main) {
-                buildLogs = buildLogs + entry
-                buildTranscript = if (buildTranscript.isEmpty()) entry.text else (buildTranscript + "\n" + entry.text)
-                _uiState.value = _uiState.value.copy(
-                    terminalLogs = buildLogs,
-                    terminalTranscript = buildTranscript
-                )
+                appendToBuildLog(entry)
             }
         }
 
@@ -1626,9 +2093,31 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             ""
         }
 
-        storageModule.writeFile(fullPath, templateContent)
+        val writtenNode = storageModule.writeFile(fullPath, templateContent)
         currentDirectoryPath = targetFolder
-        openFileInTab(fullPath)
+        if (writtenNode != null) {
+            val previousActive = tabManager.activeTab
+            if (previousActive != null && previousActive.isModified) {
+                storageModule.writeFile(previousActive.id, previousActive.content)
+                tabManager.markTabSaved(previousActive.id)
+            }
+            tabManager.openOrSelectTab(
+                writtenNode.path,
+                writtenNode.name,
+                writtenNode.extension,
+                templateContent
+            )
+            if (templateContent.length <= 12_000) {
+                completionEngine.librarySymbolIndexer.updateInMemorySource(writtenNode.path, templateContent)
+            }
+            storageModule.setLastOpenFileRelativePath(writtenNode.path)
+            isFileSheetVisible = false
+            currentScreen = DevBinActiveScreen.WORKSPACE
+            transientBanner = "Created ${writtenNode.name}"
+            syncState(computeCompletions = false, forceCompletions = false)
+        } else {
+            openFileInTab(fullPath)
+        }
     }
 
     fun deleteFile(path: String) {
@@ -1714,6 +2203,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         val directNodes = storageModule.listDirectChildren(currentDirectoryPath, currentSearchQuery)
+        val workspaces = storageModule.listWorkspaces()
+        val selectedWorkspace = workspaces.firstOrNull { it.id == selectedWorkspaceId }
+        val workspaceDirs = if (isOpenProjectBrowserActive && selectedWorkspace != null) {
+            storageModule.listWorkspaceDirectories(selectedWorkspace.id, workspaceRelativePath)
+        } else {
+            emptyList()
+        }
 
         _uiState.value = DevBinWorkspaceUiState(
             hasActiveProject = storageModule.hasActiveProject(),
@@ -1758,9 +2254,21 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             isAndroidSdkInstalling = isAndroidSdkInstalling,
             isAapt2Installed = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance().isAapt2Installed(getApplication<Application>().filesDir),
             isAapt2Installing = isAapt2Installing,
+            isZshInstalled = ZshManager.isZshInstalled(getApplication<Application>().filesDir),
+            isZshInstalling = isZshInstalling,
+            isCurlInstalled = ZshManager.isCurlInstalled(getApplication<Application>().filesDir),
+            isCurlInstalling = isCurlInstalling,
+            isGitInstalled = ZshManager.isGitInstalled(getApplication<Application>().filesDir),
+            isGitInstalling = isGitInstalling,
             isSmokeTestRunning = isSmokeTestRunning,
             activeScreen = currentScreen,
-            toolchainSettings = currentToolchainSettings
+            toolchainSettings = currentToolchainSettings,
+            isOpenProjectBrowserActive = isOpenProjectBrowserActive,
+            workspaceItems = workspaces,
+            selectedWorkspaceId = selectedWorkspace?.id.orEmpty(),
+            selectedWorkspaceName = selectedWorkspace?.name.orEmpty(),
+            workspaceRelativePath = workspaceRelativePath,
+            workspaceDirectoryNodes = workspaceDirs
         )
 
         if (isLargeBuffer && active != null) {
@@ -1797,10 +2305,24 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         syncState(computeCompletions = false, forceCompletions = false)
     }
 
+    fun openPackageManagerSettingsScreen() {
+        currentScreen = DevBinActiveScreen.PACKAGE_MANAGER_SETTINGS
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun openBuildLogsFromSettings() {
+        ZshManager.currentTerminalViewMode = 0
+        currentScreen = DevBinActiveScreen.WORKSPACE
+        isFileSheetVisible = true
+        currentSheetPage = 1
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
     fun navigateBackFromSettings() {
         currentScreen = when (currentScreen) {
             DevBinActiveScreen.GRADLE_SETTINGS -> DevBinActiveScreen.SETTINGS
             DevBinActiveScreen.JAVA_SETTINGS -> DevBinActiveScreen.SETTINGS
+            DevBinActiveScreen.PACKAGE_MANAGER_SETTINGS -> DevBinActiveScreen.SETTINGS
             DevBinActiveScreen.SETTINGS -> DevBinActiveScreen.WORKSPACE
             DevBinActiveScreen.TERMINAL -> DevBinActiveScreen.WORKSPACE
             DevBinActiveScreen.WORKSPACE -> DevBinActiveScreen.WORKSPACE

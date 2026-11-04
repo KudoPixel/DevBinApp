@@ -26,10 +26,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -62,9 +72,11 @@ import com.example.ui.theme.DarkGrayBackground
 import com.example.ui.theme.DarkGrayBorder
 import com.example.ui.theme.DarkGraySurface
 import com.example.ui.theme.DarkGraySurfaceElevated
+import com.example.ui.theme.FlatAmberWarning
 import com.example.ui.theme.FlatBlue
 import com.example.ui.theme.FlatGreen
 import com.example.ui.theme.FlatPurple
+import com.example.ui.theme.FlatRedError
 import com.example.ui.theme.TextHighContrast
 import com.example.ui.theme.TextLowContrast
 import com.example.ui.theme.TextMediumContrast
@@ -72,9 +84,10 @@ import kotlin.math.roundToInt
 
 /**
  * Primary Settings Screen (Page 1):
- * - Clean, uncluttered overview with two navigation items:
+ * - Clean, uncluttered overview with navigation items:
  *   1. Gradle Settings item (with Gradle icon) -> opens GradleSettingsScreen
  *   2. Java Environment Settings item (with Memory icon) -> opens JavaSettingsScreen
+ *   3. Package Manager item (with Inventory icon) -> opens PackageManagerSettingsScreen
  */
 @Composable
 fun DevBinSettingsScreen(
@@ -82,6 +95,9 @@ fun DevBinSettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenGradleSettings: () -> Unit,
     onOpenJavaSettings: () -> Unit,
+    installedPackageCount: Int = 0,
+    totalPackageCount: Int = 7,
+    onOpenPackageManagerSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onNavigateBack)
@@ -281,6 +297,607 @@ fun DevBinSettingsScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
+                }
+
+                // 3. Package Manager Navigation Item
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenPackageManagerSettings)
+                        .testTag("open_package_manager_settings_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = DarkGraySurface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(FlatBlue.copy(alpha = 0.14f))
+                                    .border(1.dp, FlatBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Inventory2,
+                                    contentDescription = stringResource(R.string.settings_package_manager_button_title),
+                                    tint = FlatBlue,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(14.dp))
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_package_manager_button_title),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextHighContrast
+                                    )
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_package_manager_button_subtitle),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = TextMediumContrast
+                                    )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(DarkGraySurfaceElevated)
+                                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Packages: $installedPackageCount / $totalPackageCount Installed",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (installedPackageCount == totalPackageCount) FlatGreen else FlatBlue
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = TextMediumContrast,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class DownloadablePackageUiItem(
+    val id: String,
+    val title: String,
+    val versionBadge: String,
+    val description: String,
+    val installPathBadge: String,
+    val accentColor: Color,
+    val isInstalled: Boolean,
+    val isInstalling: Boolean,
+    val onDownload: () -> Unit,
+    val onDelete: () -> Unit
+)
+
+/**
+ * Dedicated Package Manager Screen in Settings:
+ * - Displays all downloadable IDE toolchain & runtime packages in the flat dark-gray IDE theme.
+ * - Shows whether each package is Downloaded, Not Downloaded, or Downloading.
+ * - Provides a Delete button for installed packages and an enabled Download button when a package is not installed,
+ *   streaming all download/install logs to the Build Log.
+ */
+@Composable
+fun PackageManagerSettingsScreen(
+    isOpenJdk25Installed: Boolean,
+    isOpenJdk25Installing: Boolean,
+    onDownloadOpenJdk25: () -> Unit,
+    onDeleteOpenJdk25: () -> Unit,
+    isGradleInstalled: Boolean,
+    isGradleInstalling: Boolean,
+    onDownloadGradle: () -> Unit,
+    onDeleteGradle: () -> Unit,
+    isAndroidSdkInstalled: Boolean,
+    isAndroidSdkInstalling: Boolean,
+    onDownloadAndroidSdk: () -> Unit,
+    onDeleteAndroidSdk: () -> Unit,
+    isAapt2Installed: Boolean,
+    isAapt2Installing: Boolean,
+    onDownloadAapt2: () -> Unit,
+    onDeleteAapt2: () -> Unit,
+    isZshInstalled: Boolean,
+    isZshInstalling: Boolean,
+    onDownloadZsh: () -> Unit,
+    onDeleteZsh: () -> Unit,
+    isCurlInstalled: Boolean,
+    isCurlInstalling: Boolean,
+    onDownloadCurl: () -> Unit,
+    onDeleteCurl: () -> Unit,
+    isGitInstalled: Boolean,
+    isGitInstalling: Boolean,
+    onDownloadGit: () -> Unit,
+    onDeleteGit: () -> Unit,
+    statusBannerMessage: String?,
+    latestBuildLogLine: String?,
+    onOpenBuildLogs: () -> Unit,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onNavigateBack)
+
+    val packages = listOf(
+        DownloadablePackageUiItem(
+            id = "openjdk25",
+            title = "OpenJDK 25.0.5 (ARM64)",
+            versionBadge = "v25.0.5",
+            description = "Full 64-bit ARM Java 25 Development Kit (java, javac, jar, jshell, libjvm.so)",
+            installPathBadge = "tools/openjdk • openjdk-25.0.5-aarch64.tar.gz",
+            accentColor = FlatPurple,
+            isInstalled = isOpenJdk25Installed,
+            isInstalling = isOpenJdk25Installing,
+            onDownload = onDownloadOpenJdk25,
+            onDelete = onDeleteOpenJdk25
+        ),
+        DownloadablePackageUiItem(
+            id = "gradle",
+            title = "Gradle 9.8.2",
+            versionBadge = "v9.8.2",
+            description = "Official Portable Gradle Build System distribution for Android & Java projects",
+            installPathBadge = "tools/gradle/gradle-9.8.2 • gradle-9.8.2-bin.zip",
+            accentColor = FlatGreen,
+            isInstalled = isGradleInstalled,
+            isInstalling = isGradleInstalling,
+            onDownload = onDownloadGradle,
+            onDelete = onDeleteGradle
+        ),
+        DownloadablePackageUiItem(
+            id = "android_sdk",
+            title = "Android SDK (API 36)",
+            versionBadge = "API 36",
+            description = "Android SDK Command-line Tools, sdkmanager, platform-tools, build-tools 36.0.0 & android.jar",
+            installPathBadge = "tools/android-sdk • commandlinetools-linux",
+            accentColor = FlatBlue,
+            isInstalled = isAndroidSdkInstalled,
+            isInstalling = isAndroidSdkInstalling,
+            onDownload = onDownloadAndroidSdk,
+            onDelete = onDeleteAndroidSdk
+        ),
+        DownloadablePackageUiItem(
+            id = "aapt2",
+            title = "AAPT2 Resource Compiler",
+            versionBadge = "v2.20",
+            description = "Native ARM64 Android Asset Packaging Tool 2 for compiling and linking application resources",
+            installPathBadge = "tools/aapt2 • aapt2-2.20-android-16.0.0_r4-aarch64.tar.gz",
+            accentColor = FlatAmberWarning,
+            isInstalled = isAapt2Installed,
+            isInstalling = isAapt2Installing,
+            onDownload = onDownloadAapt2,
+            onDelete = onDeleteAapt2
+        ),
+        DownloadablePackageUiItem(
+            id = "zsh",
+            title = "Zsh Interactive Shell",
+            versionBadge = "v5.9.2",
+            description = "Interactive Zsh shell environment with xterm-256color terminfo and IDE toolchain wrappers",
+            installPathBadge = "tools/zsh • zsh-5.9.2-aarch64.tar.gz",
+            accentColor = FlatBlue,
+            isInstalled = isZshInstalled,
+            isInstalling = isZshInstalling,
+            onDownload = onDownloadZsh,
+            onDelete = onDeleteZsh
+        ),
+        DownloadablePackageUiItem(
+            id = "curl",
+            title = "cURL Network Client",
+            versionBadge = "v8.23.0",
+            description = "Native ARM64 command-line HTTP/HTTPS transfer utility bundled with TLS CA certificates",
+            installPathBadge = "tools/curl • curl-8.23.0-aarch64.tar.gz",
+            accentColor = FlatGreen,
+            isInstalled = isCurlInstalled,
+            isInstalling = isCurlInstalling,
+            onDownload = onDownloadCurl,
+            onDelete = onDeleteCurl
+        ),
+        DownloadablePackageUiItem(
+            id = "git",
+            title = "Git Version Control",
+            versionBadge = "v2.56.0",
+            description = "Native ARM64 distributed version control system with HTTPS remote helpers",
+            installPathBadge = "tools/git • git-2.56.0-aarch64.tar.gz",
+            accentColor = FlatAmberWarning,
+            isInstalled = isGitInstalled,
+            isInstalling = isGitInstalling,
+            onDownload = onDownloadGit,
+            onDelete = onDeleteGit
+        )
+    )
+
+    val installedCount = packages.count { it.isInstalled }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DarkGrayBackground)
+            .testTag("package_manager_settings_screen")
+    ) {
+        SettingsTopBar(
+            title = stringResource(R.string.package_manager_screen_title),
+            onBackClick = onNavigateBack,
+            backButtonTag = "package_manager_settings_back_button"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Header Summary Card + Open Build Log button
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = DarkGraySurface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(FlatBlue.copy(alpha = 0.14f))
+                                        .border(1.dp, FlatBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Inventory2,
+                                        contentDescription = null,
+                                        tint = FlatBlue,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.package_manager_header_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextHighContrast
+                                        )
+                                    )
+                                    Text(
+                                        text = "$installedCount / ${packages.size} packages downloaded",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (installedCount == packages.size) FlatGreen else FlatBlue
+                                        )
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            OutlinedButton(
+                                onClick = onOpenBuildLogs,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_build_logs_from_package_manager_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Terminal,
+                                    contentDescription = stringResource(R.string.package_action_view_build_logs),
+                                    tint = FlatBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.package_action_view_build_logs),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextHighContrast
+                                    )
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.package_manager_header_subtitle),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextMediumContrast
+                            )
+                        )
+
+                        val liveNote = latestBuildLogLine?.takeIf { it.isNotBlank() }
+                            ?: statusBannerMessage?.takeIf { it.isNotBlank() }
+                        if (liveNote != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DarkGraySurfaceElevated)
+                                    .border(1.dp, DarkGrayBorder, RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onOpenBuildLogs)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = liveNote,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        color = FlatGreen
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Package Cards List
+                packages.forEach { pkg ->
+                    PackageManagerItemCard(item = pkg)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackageManagerItemCard(
+    item: DownloadablePackageUiItem
+) {
+    val statusColor = when {
+        item.isInstalling -> FlatAmberWarning
+        item.isInstalled -> FlatGreen
+        else -> FlatRedError
+    }
+    val statusLabel = when {
+        item.isInstalling -> stringResource(R.string.package_status_downloading)
+        item.isInstalled -> stringResource(R.string.package_status_installed)
+        else -> stringResource(R.string.package_status_not_installed)
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .border(
+                width = 1.dp,
+                color = if (item.isInstalled) FlatGreen.copy(alpha = 0.35f) else DarkGrayBorder,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .testTag("package_card_${item.id}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkGraySurface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextHighContrast
+                            )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(item.accentColor.copy(alpha = 0.15f))
+                                .border(1.dp, item.accentColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = item.versionBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    color = item.accentColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(DarkGraySurfaceElevated)
+                            .border(1.dp, DarkGrayBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = item.installPathBadge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                color = TextLowContrast
+                            )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                // Status Badge (Downloaded / Not Downloaded / Downloading)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("package_status_${item.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (item.isInstalling) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = statusColor
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (item.isInstalled) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                            contentDescription = statusLabel,
+                            tint = statusColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor
+                        )
+                    )
+                }
+            }
+
+            Text(
+                text = item.description,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = TextMediumContrast
+                )
+            )
+
+            HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+
+            // Action Buttons: Download (enabled when not installed) & Delete (enabled when installed)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val canDownload = !item.isInstalled && !item.isInstalling
+                val canDelete = item.isInstalled && !item.isInstalling
+
+                Button(
+                    onClick = item.onDownload,
+                    enabled = canDownload,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("package_download_${item.id}_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FlatBlue,
+                        contentColor = Color.White,
+                        disabledContainerColor = DarkGraySurfaceElevated,
+                        disabledContentColor = TextLowContrast
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = stringResource(R.string.package_action_download),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (item.isInstalling) {
+                            stringResource(R.string.package_status_downloading)
+                        } else {
+                            stringResource(R.string.package_action_download)
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = item.onDelete,
+                    enabled = canDelete,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("package_delete_${item.id}_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (canDelete) FlatRedError.copy(alpha = 0.10f) else DarkGraySurfaceElevated,
+                        contentColor = if (canDelete) FlatRedError else TextLowContrast,
+                        disabledContainerColor = DarkGraySurfaceElevated,
+                        disabledContentColor = TextLowContrast
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = stringResource(R.string.package_action_delete),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.package_action_delete),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
                 }
             }
         }

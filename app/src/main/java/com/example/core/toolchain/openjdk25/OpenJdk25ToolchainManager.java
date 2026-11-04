@@ -365,6 +365,20 @@ public final class OpenJdk25ToolchainManager {
     }
 
     /**
+     * Removes the installed OpenJDK 25 toolchain directory and unregisters it from the package registry.
+     */
+    public synchronized boolean uninstallOpenJdk25(File filesDir, LiveBuildLogCallback logCallback) {
+        File jdkDir = getOpenJdk25Directory(filesDir);
+        if (jdkDir.exists()) {
+            deleteRecursive(jdkDir);
+        }
+        ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_OPENJDK);
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT,
+                "[OpenJDK 25] Uninstalled OpenJDK 25.0.5 from " + jdkDir.getAbsolutePath());
+        return !isJdkInstalled(filesDir);
+    }
+
+    /**
      * Safely unpacks a tar.gz archive into targetDir with Zip-Slip protection.
      */
     public boolean extractTarGz(File tarGzFile, File targetDir, LiveBuildLogCallback logCallback) {

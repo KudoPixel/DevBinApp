@@ -275,6 +275,30 @@ public final class AndroidSdkAndAapt2Manager {
         }
     }
 
+    public synchronized boolean uninstallAndroidSdk(File filesDir, LiveBuildLogCallback logCallback) {
+        File sdkDir = getAndroidSdkDir(filesDir);
+        if (sdkDir.exists()) {
+            deleteRecursively(sdkDir);
+        }
+        File downloadsDir = getDownloadsDir(filesDir);
+        File tempZip = new File(downloadsDir, "commandlinetools.zip.download");
+        File sizeMeta = new File(downloadsDir, "commandlinetools.zip.download.size");
+        if (tempZip.exists()) tempZip.delete();
+        if (sizeMeta.exists()) sizeMeta.delete();
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[SDK] Uninstalled Android SDK from " + sdkDir.getAbsolutePath());
+        return !isAndroidSdkInstalled(filesDir);
+    }
+
+    public synchronized boolean uninstallAapt2(File filesDir, LiveBuildLogCallback logCallback) {
+        File aapt2Dir = getAapt2Dir(filesDir);
+        if (aapt2Dir.exists()) {
+            deleteRecursively(aapt2Dir);
+        }
+        ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_AAPT2);
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[AAPT2] Uninstalled AAPT2 from " + aapt2Dir.getAbsolutePath());
+        return !isAapt2Installed(filesDir);
+    }
+
     public boolean createSmokeTestProject(File filesDir, File aapt2Bin, LiveBuildLogCallback logCallback) {
         File projectDir = getSmokeTestProjectDir(filesDir);
         log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[SmokeTest] Creating smoke test Android project at " + projectDir.getAbsolutePath());

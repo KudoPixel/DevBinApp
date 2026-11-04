@@ -210,6 +210,27 @@ public final class ToolchainPackageManager {
     }
 
     /**
+     * Uninstalls a tool package by deleting its installation directory, invalidating any cached
+     * download archive, and removing its record from {@code installed_packages.json}.
+     */
+    public boolean uninstallPackage(File filesDir, String toolId) {
+        String normalizedId = normalizeToolId(toolId);
+        Object lock = toolLocks.computeIfAbsent(normalizedId, k -> new Object());
+        synchronized (lock) {
+            File targetInstallDir = getToolInstallDir(filesDir, normalizedId);
+            if (targetInstallDir.exists()) {
+                deleteRecursively(targetInstallDir);
+            }
+            InstalledPackageRecord existing = registry.getInstalledPackage(filesDir, normalizedId);
+            if (existing != null && existing.getFilename() != null && !existing.getFilename().isEmpty()) {
+                downloader.invalidateArchive(filesDir, existing.getFilename());
+            }
+            registry.removeInstalledPackage(filesDir, normalizedId);
+            return !targetInstallDir.exists();
+        }
+    }
+
+    /**
      * Synchronizes existing on-disk tool installations in {@code <files_dir>/tools/<id>} with
      * {@code installed_packages.json} and returns all active {@code PATH} entries for installed packages.
      */

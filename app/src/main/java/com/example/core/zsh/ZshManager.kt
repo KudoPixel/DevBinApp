@@ -986,6 +986,63 @@ exit 0
         }
     }
 
+    @Throws(Exception::class)
+    fun installZshPackageOnly(context: Context, onProgress: (String) -> Unit): Boolean {
+        getUserHomeDir(context)
+        if (isZshInstalled(context)) {
+            ensureUserHomeConfigured(context)
+            onProgress("Zsh is already installed.")
+            return true
+        }
+
+        val packageManager = ToolchainPackageManager.getInstance()
+        packageManager.installPackage(
+            context.filesDir,
+            ToolchainPackageManager.TOOL_ZSH
+        ) { statusMsg ->
+            onProgress(statusMsg)
+        }
+
+        val rootDir = getZshRootDir(context)
+        ensureUserHomeConfigured(context)
+
+        val binZsh = getBinZshFile(context)
+        val launchZsh = getLaunchZshFile(context)
+        binZsh.setExecutable(true, false)
+        launchZsh.setExecutable(true, false)
+
+        val marker = File(rootDir, "installed_marker_$MARKER_VERSION")
+        marker.writeText("installed")
+
+        if (!isZshInstalled(context)) {
+            throw IllegalStateException("Zsh installation verification failed in ${rootDir.absolutePath}")
+        }
+
+        onProgress("Zsh installed successfully!")
+        return true
+    }
+
+    fun uninstallZsh(filesDir: File): Boolean {
+        try {
+            activeZshSession?.finishIfRunning()
+        } catch (_: Exception) {
+        }
+        activeZshSession = null
+        return ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_ZSH)
+    }
+
+    fun uninstallCurl(filesDir: File): Boolean {
+        synchronized(curlInstallLock) {
+            return ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_CURL)
+        }
+    }
+
+    fun uninstallGit(filesDir: File): Boolean {
+        synchronized(gitInstallLock) {
+            return ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_GIT)
+        }
+    }
+
     /**
      * Returns the existing running Zsh TerminalSession if available, or creates a new one
      * rooted in `files/home` (`getUserHomeDir(context)`) with full TERMINFO, JAVA_HOME, GRADLE_HOME,

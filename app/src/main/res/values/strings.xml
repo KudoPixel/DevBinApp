@@ -63,4 +63,15 @@
     <string name="gradle_offline_description">Force Gradle to use only locally cached dependencies and artifacts without accessing the network (--offline).</string>
     <string name="gradle_stacktrace_title">Stacktrace on Error</string>
     <string name="gradle_stacktrace_description">Print full exception stacktraces (--stacktrace) in the terminal log whenever a build error occurs.</string>
+    <string name="settings_package_manager_button_title">Package Manager</string>
+    <string name="settings_package_manager_button_subtitle">Manage downloadable IDE toolchains and native ARM64 packages (OpenJDK, Gradle, Android SDK, AAPT2, Zsh, cURL, Git)</string>
+    <string name="package_manager_screen_title">Package Manager</string>
+    <string name="package_manager_header_title">Toolchain &amp; Runtime Packages</string>
+    <string name="package_manager_header_subtitle">View installation status, remove installed packages, or download missing packages (logs stream to Build Log)</string>
+    <string name="package_status_installed">Downloaded</string>
+    <string name="package_status_not_installed">Not Downloaded</string>
+    <string name="package_status_downloading">Downloading…</string>
+    <string name="package_action_download">Download</string>
+    <string name="package_action_delete">Delete</string>
+    <string name="package_action_view_build_logs">Build Log</string>
 </resources>

@@ -1,6 +1,11 @@
 package com.example.ui.modules.filemanager
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,6 +43,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
@@ -86,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -102,7 +110,9 @@ import com.example.core.buildchain.TerminalLogEntry
 import com.example.core.dependencies.DependencyArtifactItem
 import com.example.core.dependencies.MavenRepositorySource
 import com.example.core.installer.InstalledApkInfo
+import com.example.core.storage.PrivateProjectStorageModule
 import com.example.core.vfs.VfsNode
+import com.example.core.vfs.VfsNodeType
 import com.example.ui.modules.dependencies.DependencyManagerPage
 import com.example.ui.modules.terminal.CompileTerminalLogPage
 import com.example.ui.theme.DarkGrayBackground
@@ -170,7 +180,7 @@ fun BottomFileManagerSheet(
     onDependencySearchQueryChange: (String) -> Unit,
     onToggleDependency: (DependencyArtifactItem, Boolean) -> Unit,
     onOpenBuildGradleFile: () -> Unit,
-    onCreateProject: (String, String) -> Unit,
+    onCreateProject: (String, String, String) -> Unit,
     onCloseProject: () -> Unit = {},
     onCreateJavaFile: (String) -> Unit,
     onDeleteFile: (String) -> Unit,
@@ -190,6 +200,19 @@ fun BottomFileManagerSheet(
     isSmokeTestRunning: Boolean = false,
     onInstallAndroidSdk: () -> Unit = {},
     onRunSmokeTest: () -> Unit = {},
+    isOpenProjectBrowserActive: Boolean = false,
+    workspaceItems: List<PrivateProjectStorageModule.WorkspaceItem> = emptyList(),
+    selectedWorkspaceId: String = "",
+    selectedWorkspaceName: String = "",
+    workspaceRelativePath: String = "",
+    workspaceDirectoryNodes: List<VfsNode> = emptyList(),
+    onOpenProjectBrowser: () -> Unit = {},
+    onCloseProjectBrowser: () -> Unit = {},
+    onSelectWorkspace: (String) -> Unit = {},
+    onEnterWorkspaceDirectory: (String) -> Unit = {},
+    onNavigateUpWorkspaceDirectory: () -> Unit = {},
+    onAddSafWorkspace: (Uri) -> Unit = {},
+    onConfirmOpenWorkspaceDirectory: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val pagerState = rememberPagerState(
@@ -216,7 +239,13 @@ fun BottomFileManagerSheet(
     }
 
     BackHandler {
-        if (pagerState.currentPage == 0 && currentDirectoryPath.isNotEmpty() && searchQuery.isEmpty()) {
+        if (pagerState.currentPage == 0 && isOpenProjectBrowserActive) {
+            if (selectedWorkspaceId.isNotEmpty()) {
+                onNavigateUpWorkspaceDirectory()
+            } else {
+                onCloseProjectBrowser()
+            }
+        } else if (pagerState.currentPage == 0 && currentDirectoryPath.isNotEmpty() && searchQuery.isEmpty()) {
             onNavigateUpDirectory()
         } else {
             onDismiss()
@@ -269,6 +298,15 @@ fun BottomFileManagerSheet(
     }
     var newPackageNameInput by remember {
         mutableStateOf(packageName.ifEmpty { "com.devbin.helloworld" })
+    }
+    var selectedCreateWorkspaceId by remember {
+        mutableStateOf(PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID)
+    }
+
+    LaunchedEffect(workspaceItems, showCreateProjectDialog) {
+        if (workspaceItems.isNotEmpty() && workspaceItems.none { it.id == selectedCreateWorkspaceId }) {
+            selectedCreateWorkspaceId = workspaceItems.first().id
+        }
     }
 
     Box(
@@ -427,12 +465,25 @@ fun BottomFileManagerSheet(
                                 directoryNodes = directoryNodes,
                                 activeFilePath = activeFilePath,
                                 searchQuery = searchQuery,
+                                isOpenProjectBrowserActive = isOpenProjectBrowserActive,
+                                workspaceItems = workspaceItems,
+                                selectedWorkspaceId = selectedWorkspaceId,
+                                selectedWorkspaceName = selectedWorkspaceName,
+                                workspaceRelativePath = workspaceRelativePath,
+                                workspaceDirectoryNodes = workspaceDirectoryNodes,
                                 onSearchQueryChange = onSearchQueryChange,
                                 onEnterDirectory = onEnterDirectory,
                                 onNavigateUpDirectory = onNavigateUpDirectory,
                                 onSelectFile = onSelectFile,
                                 onInstallApk = onInstallApk,
                                 onOpenCreateProjectModal = onOpenCreateProjectModalCallback,
+                                onOpenProjectBrowser = onOpenProjectBrowser,
+                                onCloseProjectBrowser = onCloseProjectBrowser,
+                                onSelectWorkspace = onSelectWorkspace,
+                                onEnterWorkspaceDirectory = onEnterWorkspaceDirectory,
+                                onNavigateUpWorkspaceDirectory = onNavigateUpWorkspaceDirectory,
+                                onAddSafWorkspace = onAddSafWorkspace,
+                                onConfirmOpenWorkspaceDirectory = onConfirmOpenWorkspaceDirectory,
                                 onCloseProject = onCloseProject,
                                 onOpenCreateFileModal = onOpenCreateFileModalCallback,
                                 onDeleteFile = onDeleteFile,
@@ -498,6 +549,21 @@ fun BottomFileManagerSheet(
     }
 
     if (showCreateProjectDialog) {
+        val selectableWorkspaces = remember(workspaceItems) {
+            workspaceItems.ifEmpty {
+                listOf(
+                    PrivateProjectStorageModule.WorkspaceItem(
+                        PrivateProjectStorageModule.DEFAULT_WORKSPACE_ID,
+                        "Default Workspace",
+                        "Private Storage",
+                        false,
+                        "",
+                        null
+                    )
+                )
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showCreateProjectDialog = false },
             containerColor = DarkGraySurfaceElevated,
@@ -512,7 +578,7 @@ fun BottomFileManagerSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Generates project structure in private storage (Gradle, ProGuard, Manifest, XML resources, default launcher icons, and MainActivity.java).",
+                        text = "Generates project structure in the selected workspace (Gradle, ProGuard, Manifest, XML resources, default launcher icons, and MainActivity.java).",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             color = TextMediumContrast,
                             fontSize = 12.sp
@@ -554,12 +620,106 @@ fun BottomFileManagerSheet(
                             .fillMaxWidth()
                             .testTag("package_name_input")
                     )
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Workspace",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = TextMediumContrast,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 156.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(DarkGraySurface)
+                                .border(1.dp, DarkGrayBorder, RoundedCornerShape(8.dp))
+                                .verticalScroll(rememberScrollState())
+                                .testTag("create_project_workspace_list")
+                        ) {
+                            selectableWorkspaces.forEachIndexed { index, workspace ->
+                                val isSelected = workspace.id == selectedCreateWorkspaceId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(FILE_MANAGER_ITEM_ROW_HEIGHT)
+                                        .background(
+                                            if (isSelected) FlatGreenSurface.copy(alpha = 0.55f) else DarkGraySurface
+                                        )
+                                        .clickable { selectedCreateWorkspaceId = workspace.id }
+                                        .padding(horizontal = 12.dp)
+                                        .testTag("create_project_workspace_option_${workspace.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Folder,
+                                            contentDescription = null,
+                                            tint = if (isSelected) FlatGreen else FlatBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = workspace.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = if (isSelected) FlatGreen else TextHighContrast,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (workspace.subtitle.isNotEmpty()) {
+                                                Text(
+                                                    text = workspace.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        color = TextLowContrast,
+                                                        fontSize = 10.sp
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = FlatGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (index < selectableWorkspaces.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = DarkGrayBorder.copy(alpha = 0.6f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onCreateProject(newProjectNameInput, newPackageNameInput)
+                        onCreateProject(
+                            newProjectNameInput,
+                            newPackageNameInput,
+                            selectedCreateWorkspaceId
+                        )
                         showCreateProjectDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = FlatGreen),
@@ -1017,19 +1177,83 @@ private fun FolderNavigatorPage(
     directoryNodes: List<VfsNode>,
     activeFilePath: String,
     searchQuery: String,
+    isOpenProjectBrowserActive: Boolean,
+    workspaceItems: List<PrivateProjectStorageModule.WorkspaceItem>,
+    selectedWorkspaceId: String,
+    selectedWorkspaceName: String,
+    workspaceRelativePath: String,
+    workspaceDirectoryNodes: List<VfsNode>,
     onSearchQueryChange: (String) -> Unit,
     onEnterDirectory: (String) -> Unit,
     onNavigateUpDirectory: () -> Unit,
     onSelectFile: (String) -> Unit,
     onInstallApk: (String) -> Unit,
     onOpenCreateProjectModal: () -> Unit,
+    onOpenProjectBrowser: () -> Unit,
+    onCloseProjectBrowser: () -> Unit,
+    onSelectWorkspace: (String) -> Unit,
+    onEnterWorkspaceDirectory: (String) -> Unit,
+    onNavigateUpWorkspaceDirectory: () -> Unit,
+    onAddSafWorkspace: (Uri) -> Unit,
+    onConfirmOpenWorkspaceDirectory: () -> Unit,
     onCloseProject: () -> Unit,
     onOpenCreateFileModal: () -> Unit,
     onDeleteFile: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val safTreeLauncher = rememberLauncherForActivityResult(
+        contract = object : ActivityResultContracts.OpenDocumentTree() {
+            override fun createIntent(context: Context, input: Uri?): Intent {
+                return super.createIntent(context, input).apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    )
+                }
+            }
+        }
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            try {
+                context.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+            } catch (_: SecurityException) {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+            } catch (_: Exception) {
+            }
+            onAddSafWorkspace(treeUri)
+        }
+    }
+
     var showMoreMenu by remember { mutableStateOf(false) }
     var isSearchBarVisible by remember { mutableStateOf(searchQuery.isNotEmpty()) }
+
+    if (isOpenProjectBrowserActive) {
+        OpenProjectWorkspaceBrowserPage(
+            workspaceItems = workspaceItems,
+            selectedWorkspaceId = selectedWorkspaceId,
+            selectedWorkspaceName = selectedWorkspaceName,
+            workspaceRelativePath = workspaceRelativePath,
+            workspaceDirectoryNodes = workspaceDirectoryNodes,
+            onSelectWorkspace = onSelectWorkspace,
+            onEnterWorkspaceDirectory = onEnterWorkspaceDirectory,
+            onNavigateUpWorkspaceDirectory = onNavigateUpWorkspaceDirectory,
+            onLaunchSafPicker = { safTreeLauncher.launch(null) },
+            onConfirmOpenWorkspaceDirectory = onConfirmOpenWorkspaceDirectory,
+            onCloseBrowser = onCloseProjectBrowser,
+            onDismiss = onDismiss
+        )
+        return
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1154,6 +1378,33 @@ private fun FolderNavigatorPage(
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             text = "New Project",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = TextHighContrast,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showMoreMenu = false
+                                                onOpenProjectBrowser()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            .testTag("more_menu_open_project_button"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FolderOpen,
+                                            contentDescription = null,
+                                            tint = FlatBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "Open Project",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = TextHighContrast,
                                                 fontWeight = FontWeight.Medium
@@ -1459,23 +1710,400 @@ private fun FolderNavigatorPage(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Tap New Project to create an Android Java Hello World project in private storage.",
+                    text = "Create a new Android Java project or open an existing project folder from your workspaces.",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         color = TextMediumContrast,
                         textAlign = TextAlign.Center
                     )
                 )
                 Spacer(modifier = Modifier.height(14.dp))
-                Button(
-                    onClick = onOpenCreateProjectModal,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FlatPurple,
-                        contentColor = TextHighContrast
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.testTag("empty_sheet_create_project_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Create New Project")
+                    Button(
+                        onClick = onOpenCreateProjectModal,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FlatPurple,
+                            contentColor = TextHighContrast
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("empty_sheet_create_project_button")
+                    ) {
+                        Text(text = "Create New Project")
+                    }
+
+                    Button(
+                        onClick = onOpenProjectBrowser,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FlatBlue,
+                            contentColor = TextHighContrast
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("empty_sheet_open_project_button")
+                    ) {
+                        Text(text = "Open Project")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenProjectWorkspaceBrowserPage(
+    workspaceItems: List<PrivateProjectStorageModule.WorkspaceItem>,
+    selectedWorkspaceId: String,
+    selectedWorkspaceName: String,
+    workspaceRelativePath: String,
+    workspaceDirectoryNodes: List<VfsNode>,
+    onSelectWorkspace: (String) -> Unit,
+    onEnterWorkspaceDirectory: (String) -> Unit,
+    onNavigateUpWorkspaceDirectory: () -> Unit,
+    onLaunchSafPicker: () -> Unit,
+    onConfirmOpenWorkspaceDirectory: () -> Unit,
+    onCloseBrowser: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isInsideWorkspace = selectedWorkspaceId.isNotEmpty()
+    val currentFolderTitle = if (!isInsideWorkspace) {
+        "Open Project"
+    } else if (workspaceRelativePath.isEmpty()) {
+        selectedWorkspaceName.ifEmpty { "Workspace" }
+    } else {
+        workspaceRelativePath.substringAfterLast('/')
+    }
+    val currentFolderSubtitle = if (!isInsideWorkspace) {
+        "Select a workspace"
+    } else if (workspaceRelativePath.isEmpty()) {
+        selectedWorkspaceName
+    } else {
+        "$selectedWorkspaceName / $workspaceRelativePath"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("open_project_browser_page")
+    ) {
+        // Header Row matching FolderNavigatorPage style
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(FlatGreenSurface)
+                        .border(1.dp, FlatGreen.copy(alpha = 0.6f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = FlatGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = currentFolderTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = TextHighContrast,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = currentFolderSubtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = TextMediumContrast
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!isInsideWorkspace) {
+                    IconButton(
+                        onClick = onLaunchSafPicker,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("add_saf_workspace_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CreateNewFolder,
+                            contentDescription = "Add Workspace Folder",
+                            tint = FlatGreen,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onConfirmOpenWorkspaceDirectory,
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FlatGreen,
+                            contentColor = DarkGrayBackground
+                        ),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .testTag("confirm_open_project_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = DarkGrayBackground,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Confirm",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = DarkGrayBackground,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                        .testTag("close_file_manager_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(MacBookCloseRed)
+                            .border(1.dp, MacBookCloseBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MacBookCloseGlyph,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Breadcrumb bar matching FolderNavigatorPage style
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DarkGrayBackground)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Workspaces",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = if (!isInsideWorkspace) FlatGreen else FlatBlue,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                modifier = Modifier.clickable {
+                    if (isInsideWorkspace) {
+                        onSelectWorkspace("")
+                    }
+                }
+            )
+            if (isInsideWorkspace) {
+                Text(
+                    text = " / ",
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextLowContrast)
+                )
+                Text(
+                    text = selectedWorkspaceName,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = if (workspaceRelativePath.isEmpty()) FlatGreen else TextHighContrast,
+                        fontWeight = if (workspaceRelativePath.isEmpty()) FontWeight.Bold else FontWeight.Normal
+                    ),
+                    modifier = Modifier.clickable { onEnterWorkspaceDirectory("") }
+                )
+                if (workspaceRelativePath.isNotEmpty()) {
+                    val segments = workspaceRelativePath.split("/")
+                    var accumulated = ""
+                    for (idx in segments.indices) {
+                        val seg = segments[idx]
+                        accumulated = if (accumulated.isEmpty()) seg else "$accumulated/$seg"
+                        val targetPath = accumulated
+                        Text(
+                            text = " / ",
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextLowContrast)
+                        )
+                        Text(
+                            text = seg,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (idx == segments.lastIndex) FlatGreen else TextHighContrast,
+                                fontWeight = if (idx == segments.lastIndex) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            modifier = Modifier.clickable { onEnterWorkspaceDirectory(targetPath) }
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("workspace_browser_list")
+        ) {
+            item(key = "__browser_up__", contentType = "parent_up") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(FILE_MANAGER_ITEM_ROW_HEIGHT)
+                        .background(DarkGraySurface)
+                        .clickable {
+                            if (isInsideWorkspace) {
+                                onNavigateUpWorkspaceDirectory()
+                            } else {
+                                onCloseBrowser()
+                            }
+                        }
+                        .padding(horizontal = 16.dp)
+                        .testTag("navigate_up_workspace_directory_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SubdirectoryArrowLeft,
+                        contentDescription = "Back",
+                        tint = FlatBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = if (!isInsideWorkspace) {
+                            ".. (Back)"
+                        } else if (workspaceRelativePath.isEmpty()) {
+                            ".. (Workspaces)"
+                        } else {
+                            ".. (Parent Folder)"
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = FlatBlue,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.6f))
+            }
+
+            if (!isInsideWorkspace) {
+                items(
+                    items = workspaceItems,
+                    key = { it.id },
+                    contentType = { "dir_row" }
+                ) { workspace ->
+                    val workspaceNode = remember(workspace.id, workspace.name) {
+                        VfsNode(
+                            workspace.id,
+                            "",
+                            workspace.name,
+                            VfsNodeType.DIRECTORY,
+                            "",
+                            0,
+                            0
+                        )
+                    }
+                    FolderItemRow(
+                        node = workspaceNode,
+                        isActiveFile = false,
+                        isApkFile = false,
+                        showRelativePath = false,
+                        onClick = { onSelectWorkspace(workspace.id) },
+                        onInstallApk = {},
+                        onDelete = {}
+                    )
+                }
+
+                item(key = "__add_saf_workspace__", contentType = "add_saf_row") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(FILE_MANAGER_ITEM_ROW_HEIGHT)
+                            .background(DarkGraySurface)
+                            .clickable(onClick = onLaunchSafPicker)
+                            .padding(horizontal = 16.dp)
+                            .testTag("add_saf_workspace_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CreateNewFolder,
+                                contentDescription = null,
+                                tint = FlatGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Add Workspace Folder",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = FlatGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "Add Workspace Folder",
+                            tint = FlatGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.5f))
+                }
+            } else {
+                items(
+                    items = workspaceDirectoryNodes,
+                    key = { it.path },
+                    contentType = { "dir_row" }
+                ) { dirNode ->
+                    FolderItemRow(
+                        node = dirNode,
+                        isActiveFile = false,
+                        isApkFile = false,
+                        showRelativePath = false,
+                        onClick = { onEnterWorkspaceDirectory(dirNode.path) },
+                        onInstallApk = {},
+                        onDelete = {}
+                    )
                 }
             }
         }

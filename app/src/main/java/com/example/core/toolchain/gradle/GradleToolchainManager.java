@@ -452,6 +452,19 @@ public final class GradleToolchainManager {
         return true;
     }
 
+    /**
+     * Removes the installed Gradle 9.8.2 distribution from private app storage.
+     */
+    public synchronized boolean uninstallGradle(File filesDir, LiveBuildLogCallback logCallback) {
+        File gradleToolsDir = getGradleToolsDirectory(filesDir);
+        if (gradleToolsDir.exists()) {
+            deleteRecursively(gradleToolsDir);
+        }
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT,
+                "[Gradle] Uninstalled Gradle " + GRADLE_VERSION + " from " + gradleToolsDir.getAbsolutePath());
+        return !isGradleInstalled(filesDir);
+    }
+
     private void ensureExecutablePermissions(File gradleHome) {
         File binDir = new File(gradleHome, "bin");
         if (binDir.exists() && binDir.isDirectory()) {
