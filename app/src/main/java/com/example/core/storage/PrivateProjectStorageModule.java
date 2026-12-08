@@ -1017,6 +1017,100 @@ public final class PrivateProjectStorageModule {
         return readFileToString(file);
     }
 
+    /** Capture the destination before Gradle starts; switching workspaces cannot redirect an export. */
+    public static final class BuildArtifactTarget {
+        private final File root;
+        private final String treeUri;
+        private final String rootDocId;
+
+        private BuildArtifactTarget(File root, String treeUri, String rootDocId) {
+            this.root = root;
+            this.treeUri = treeUri;
+            this.rootDocId = rootDocId;
+        }
+
+        public boolean isShared() {
+            return !treeUri.isEmpty();
+        }
+    }
+
+    public BuildArtifactTarget captureBuildArtifactTarget() {
+        File root = getActiveProjectRootDir();
+        if (root == null) return null;
+        boolean saf = isSafActiveProject();
+        return new BuildArtifactTarget(root, saf ? activeSafTreeUri : "", saf ? activeSafRootDocId : "");
+    }
+
+    public boolean isActiveBuildArtifactTarget(BuildArtifactTarget target) {
+        BuildArtifactTarget current = captureBuildArtifactTarget();
+        return target != null && current != null && target.root.equals(current.root)
+                && target.treeUri.equals(current.treeUri) && target.rootDocId.equals(current.rootDocId);
+    }
+
+    /**
+     * Publish a generated APK to its original SAF project at the same relative path.
+     * Ordinary filesystem projects already contain the output and require no copy.
+     * A successful return means the shared document was read back and verified.
+     */
+    public void publishBuildArtifact(BuildArtifactTarget target, File artifact, String relativePath) throws IOException {
+        if (target == null || artifact == null || !artifact.isFile() || artifact.length() <= 0) {
+            throw new IOException("Build artifact is missing or empty");
+        }
+        String norm = normalizeRelativePath(relativePath);
+        if (norm.isEmpty() || !new File(target.root, norm).getCanonicalFile().equals(artifact.getCanonicalFile())
+                || !artifact.getCanonicalPath().startsWith(target.root.getCanonicalPath() + File.separator)) {
+            throw new IOException("Build artifact is outside the selected project");
+        }
+        if (!target.isShared()) return;
+        if (appContext == null) throw new IOException("Shared storage is unavailable");
+
+        Uri tree = Uri.parse(target.treeUri);
+        ContentResolver resolver = appContext.getContentResolver();
+        // A document may have been removed by an external file manager since the previous build.
+        safDocIdCache.clear();
+        String existing = resolveSafDocumentId(tree, target.rootDocId, norm);
+        String docId = ensureSafFileDocument(tree, target.rootDocId, norm);
+        if (docId == null || docId.isEmpty()) throw new IOException("Cannot create shared APK: " + norm);
+        Uri docUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+        try {
+            SafDocEntry meta = querySafSingleEntry(tree, docId);
+            String expectedName = norm.substring(norm.lastIndexOf('/') + 1);
+            if (meta == null || meta.isDirectory || !expectedName.equals(meta.name)) {
+                throw new IOException("Shared storage did not create the requested output file");
+            }
+            BinaryArtifactTransfer.copyAndVerify(artifact,
+                    () -> openTruncatingSafOutput(resolver, docUri),
+                    () -> resolver.openInputStream(docUri));
+        } catch (IOException | RuntimeException e) {
+            // Don't leave a newly-created partial APK visible as a successful build.
+            // An existing document is not deleted on failure; the valid local APK remains available.
+            if (existing == null) {
+                try { DocumentsContract.deleteDocument(resolver, docUri); } catch (Exception ignored) {}
+            }
+            throw new IOException("Cannot publish APK to shared storage: " + e.getMessage(), e);
+        } finally {
+            safDocIdCache.clear();
+        }
+    }
+
+    private static OutputStream openTruncatingSafOutput(ContentResolver resolver, Uri uri) throws IOException {
+        IOException first;
+        try {
+            OutputStream out = resolver.openOutputStream(uri, "rwt");
+            if (out != null) return out;
+            first = new IOException("Provider returned no output stream");
+        } catch (IOException | IllegalArgumentException e) {
+            first = new IOException("Provider rejected rwt mode", e);
+        }
+        try {
+            OutputStream out = resolver.openOutputStream(uri, "wt");
+            if (out != null) return out;
+        } catch (IOException | IllegalArgumentException e) {
+            first.addSuppressed(e);
+        }
+        throw first;
+    }
+
     public VfsNode writeFile(String relativeOrAbsolutePath, String content) {
         if (relativeOrAbsolutePath == null || relativeOrAbsolutePath.trim().isEmpty()) {
             return null;
@@ -1597,6 +1691,7 @@ public final class PrivateProjectStorageModule {
         int lastDot = fileName.lastIndexOf('.');
         if (lastDot >= 0 && lastDot < fileName.length() - 1) {
             String ext = fileName.substring(lastDot + 1).toLowerCase(Locale.US);
+            if ("apk".equals(ext)) return "application/vnd.android.package-archive";
             try {
                 MimeTypeMap map = MimeTypeMap.getSingleton();
                 if (map != null) {
@@ -1790,3 +1885,4 @@ public final class PrivateProjectStorageModule {
         return slashes;
     }
 }
+

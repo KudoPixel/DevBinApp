@@ -561,6 +561,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         tabManager.markAllTabsSaved()
 
         val projectDir = storageModule.activeProjectRootDir ?: return
+        val artifactTarget = storageModule.captureBuildArtifactTarget() ?: return
         val projName = storageModule.activeProjectName
         val appContext = getApplication<Application>()
         val filesDir = appContext.filesDir
@@ -636,8 +637,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                     liveLogCallback
                 )
 
-                val debugApk = File(projectDir, "app/build/outputs/apk/debug/app-debug.apk")
-                val isSuccess = output.exitCode == 0 && debugApk.exists() && debugApk.length() > 0
+                val debugApk = File(projectDir, ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH)
+                val isSuccess = output.exitCode == 0 && debugApk.isFile && debugApk.length() > 0
+                val exportError = if (isSuccess) publishDebugApk(artifactTarget, debugApk) else null
 
                 completionEngine.librarySymbolIndexer.invalidateGradleCacheLookup()
                 com.example.core.completion.RuntimeClassIntrospector.getInstance()
@@ -645,14 +647,22 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
                 withContext(Dispatchers.Main) {
                     isBuildRunning = false
-                    if (isSuccess) {
-                        builtApkRelPath = "app/build/outputs/apk/debug/app-debug.apk"
-                        transientBanner = "Build succeeded (${debugApk.length()} bytes)"
-                    } else if (output.exitCode == 0) {
-                        transientBanner = "gradle assembleDebug completed (exit code 0)"
-                    } else {
-                        builtApkRelPath = ""
-                        transientBanner = "Build failed (exit code ${output.exitCode}) — check Build Logs"
+                    if (storageModule.isActiveBuildArtifactTarget(artifactTarget)) {
+                        if (isSuccess && exportError == null) {
+                            builtApkRelPath = ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH
+                            transientBanner = "Build succeeded (${debugApk.length()} bytes)"
+                        } else if (isSuccess) {
+                            builtApkRelPath = ""
+                            transientBanner = "Build succeeded, but APK export failed: $exportError"
+                        } else if (output.exitCode == 0) {
+                            builtApkRelPath = ""
+                            transientBanner = "Gradle completed, but no debug APK was found"
+                            appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDERR,
+                                "Expected APK missing: ${debugApk.absolutePath}"))
+                        } else {
+                            builtApkRelPath = ""
+                            transientBanner = "Build failed (exit code ${output.exitCode}) — check Build Logs"
+                        }
                     }
                     syncState(computeCompletions = false, forceCompletions = false)
                     warmUpCompletionIndexAsync()
@@ -667,6 +677,35 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
             }
+        }
+    }
+
+    /** Called on the I/O dispatcher after Gradle has finished writing the APK. */
+    private suspend fun publishDebugApk(
+        target: PrivateProjectStorageModule.BuildArtifactTarget,
+        apk: File
+    ): String? {
+        return try {
+            // SAF mirrors are shared by project name in the existing storage implementation.
+            // Avoid exporting a different project's file if the user switched mid-build.
+            if (!withContext(Dispatchers.Main) { storageModule.isActiveBuildArtifactTarget(target) }) {
+                throw java.io.IOException("Active project changed during build; export skipped")
+            }
+            storageModule.publishBuildArtifact(target, apk, ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH)
+            if (target.isShared) {
+                withContext(Dispatchers.Main) {
+                    appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.SUCCESS,
+                        "[APK export] Verified shared output: ${ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH}"))
+                }
+            }
+            null
+        } catch (e: Exception) {
+            val message = e.message ?: "Unknown shared-storage error"
+            withContext(Dispatchers.Main) {
+                appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDERR,
+                    "[APK export] $message; original APK retained at ${apk.absolutePath}"))
+            }
+            message
         }
     }
 
@@ -1319,6 +1358,11 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val currentCwd = interactiveShellCwd?.takeIf { it.exists() && it.isDirectory }
             ?: storageModule.activeProjectRootDir
             ?: userHomeDir
+        val terminalProjectRoot = storageModule.activeProjectRootDir
+        val terminalArtifactTarget = if (terminalProjectRoot != null &&
+            runCatching { terminalProjectRoot.canonicalFile == currentCwd.canonicalFile }.getOrDefault(false)) {
+            storageModule.captureBuildArtifactTarget()
+        } else null
 
         if (trimmed == "ide" || trimmed.startsWith("ide ")) {
             val cmdEntry = TerminalLogEntry(TerminalLogEntry.LineKind.COMMAND, "$ " + trimmed)
@@ -1441,11 +1485,18 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                     val output = gradleManager.executeGradleCommand(filesDir, currentCwd, rawArgs, logCallback)
+                    val debugApk = File(currentCwd, ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH)
+                    val hasApk = output.exitCode == 0 && debugApk.isFile && debugApk.length() > 0
+                    val exportError = if (hasApk && terminalArtifactTarget != null) {
+                        publishDebugApk(terminalArtifactTarget, debugApk)
+                    } else null
                     withContext(Dispatchers.Main) {
-                        if (output.exitCode == 0 && storageModule.hasActiveProject()) {
-                            val debugApk = File(currentCwd, "app/build/outputs/apk/debug/app-debug.apk")
-                            if (debugApk.exists() && debugApk.length() > 0) {
-                                builtApkRelPath = "app/build/outputs/apk/debug/app-debug.apk"
+                        if (terminalArtifactTarget != null && storageModule.isActiveBuildArtifactTarget(terminalArtifactTarget)) {
+                            if (hasApk && exportError == null) {
+                                builtApkRelPath = ProjectBuildToolchainModule.OUTPUT_APK_RELATIVE_PATH
+                            } else if (exportError != null) {
+                                builtApkRelPath = ""
+                                transientBanner = "Gradle succeeded, but APK export failed: $exportError"
                             }
                         }
                         syncState(computeCompletions = false, forceCompletions = false)
@@ -2564,5 +2615,6 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 }
+
 
 
