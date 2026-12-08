@@ -7,6 +7,8 @@ import com.example.core.analyzer.AnalysisSnapshot
 import com.example.core.analyzer.JavaCodeAnalyzer
 import com.example.core.buildchain.ProjectBuildToolchainModule
 import com.example.core.buildchain.TerminalLogEntry
+import com.example.core.completion.AndroidResourceIndex
+import com.example.core.completion.AndroidResourceCompletion
 import com.example.core.completion.CompletionCandidate
 import com.example.core.completion.JavaAutoImportModule
 import com.example.core.completion.JavaCompletionEngine
@@ -128,6 +130,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private val codeAnalyzer = JavaCodeAnalyzer()
     private val sourceFormatter = JavaSourceFormatter()
     private val completionEngine = JavaCompletionEngine()
+    private val resourceIndex = AndroidResourceIndex(File(application.filesDir, "tools/android-sdk"))
+    private val resourceCompletion = AndroidResourceCompletion()
     private val autoImportModule = JavaAutoImportModule()
     private val zoomController = ZoomScaleController()
     private val templateModule = AndroidJavaProjectTemplateModule()
@@ -1735,7 +1739,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val content = storageModule.readFile(node.path)
         tabManager.openOrSelectTab(node.path, node.name, node.extension, content)
-        if (content.length <= 12_000) {
+        if (node.extension.equals("java", ignoreCase = true) && content.length <= 12_000) {
             completionEngine.librarySymbolIndexer.updateInMemorySource(node.path, content)
         }
         storageModule.setLastOpenFileRelativePath(node.path)
@@ -1771,7 +1775,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val textChanged = oldText != newText
         if (textChanged) {
             val safeCursor = newCursorIndex.coerceIn(0, newText.length)
-            val adjusted = if (newText.length == oldText.length + 1 && safeCursor > 0 &&
+            val adjusted = if (active.extension.equals("java", ignoreCase = true) && newText.length == oldText.length + 1 && safeCursor > 0 &&
                 (newText[safeCursor - 1] == '\n' || newText[safeCursor - 1] == '}')
             ) {
                 sourceFormatter.applySmartTypingAdjustments(
@@ -1852,7 +1856,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             .toString()
         val rawNextCursor = safeCursor + autoPair.second
 
-        val adjusted = if (effectiveSymbol == "}") {
+        val adjusted = if (active.extension.equals("java", ignoreCase = true) && effectiveSymbol == "}") {
             sourceFormatter.applySmartTypingAdjustments(
                 currentText,
                 safeCursor,
@@ -1866,11 +1870,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         tabManager.updateActiveBuffer(adjusted.text, adjusted.cursorIndex)
-        syncEditorTypingStateAsync(computeCompletions = symbolText == ".", forceCompletions = symbolText == ".")
+        val xml = active.extension.equals("xml", ignoreCase = true)
+        syncEditorTypingStateAsync(computeCompletions = xml || symbolText == ".", forceCompletions = !xml && symbolText == ".")
     }
 
     fun formatActiveJavaSource() {
         val active = tabManager.activeTab ?: return
+        if (!active.extension.equals("java", ignoreCase = true)) return
         val detectedConfig = FormatConfig.detectFromSource(active.content, active.id)
         val result = sourceFormatter.formatWithCursor(
             active.content,
@@ -1893,8 +1899,11 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val active = tabManager.activeTab ?: return
         val currentText = active.content
         val safeCursor = active.cursorIndex.coerceIn(0, currentText.length)
-        val prefixCtx = completionEngine.extractPrefix(currentText, safeCursor)
-        val replaceStart = prefixCtx.tokenStartIndex.coerceIn(0, safeCursor)
+        val replaceStart = if (active.extension.equals("xml", ignoreCase = true)) {
+            resourceCompletion.xmlContext(currentText, safeCursor)?.start ?: return
+        } else {
+            completionEngine.extractPrefix(currentText, safeCursor).tokenStartIndex
+        }.coerceIn(0, safeCursor)
 
         val updatedText = StringBuilder(currentText)
             .replace(replaceStart, safeCursor, candidate.insertText)
@@ -1950,6 +1959,49 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun editorCompletions(
+        active: TabBufferItem,
+        snapshot: AnalysisSnapshot,
+        projectRoot: File?,
+        enabledDeps: Set<String>,
+        tabs: List<TabBufferItem>,
+        namespace: String,
+        force: Boolean
+    ): Pair<String, List<CompletionCandidate>> {
+        val content = active.content
+        val cursor = active.cursorIndex
+        val isXml = active.extension.equals("xml", ignoreCase = true)
+        val isJava = active.extension.equals("java", ignoreCase = true)
+        if (!isXml && !isJava) return "" to emptyList()
+        val overlays by lazy {
+            tabs.filter { it.isModified && (it.extension.equals("xml", true) ||
+                it.title == "build.gradle" || it.title == "build.gradle.kts") }
+                .associate { it.id to it.content }
+        }
+        if (isXml) {
+            val ctx = resourceCompletion.xmlContext(content, cursor) ?: return "" to emptyList()
+            val resources = resourceIndex.snapshot(projectRoot, overlays, namespace)
+            return ctx.prefix to resourceCompletion.suggestXml(resources, active.id, content, cursor, force)
+        }
+        val ctx = completionEngine.extractPrefix(content, cursor)
+        val displayPrefix = ctx.prefix.ifEmpty { if (ctx.receiver.isEmpty()) "" else ctx.receiver + "." }
+        if (ctx.receiver == "R" || ctx.receiver.startsWith("R.") ||
+            ctx.receiver.endsWith(".R") || ctx.receiver.contains(".R.")) {
+            val resources = resourceIndex.snapshot(projectRoot, overlays, namespace)
+            val suggestions = resourceCompletion.suggestJava(resources, content, ctx.receiver, ctx.prefix)
+            if (suggestions != null) return displayPrefix to suggestions
+        }
+        val javaCandidates = completionEngine.suggest(
+            content, cursor, snapshot.symbols, projectRoot, enabledDeps, force
+        )
+        if (projectRoot != null && ctx.receiver.isEmpty() && ctx.prefix == "R") {
+            val resources = resourceIndex.snapshot(projectRoot, overlays, namespace)
+            val r = resourceCompletion.suggestResourceClass(resources, content)
+            if (r != null) return displayPrefix to (listOf(r) + javaCandidates.filter { it.label != "R" }).take(80)
+        }
+        return displayPrefix to javaCandidates
+    }
+
     private fun syncEditorTypingStateAsync(computeCompletions: Boolean, forceCompletions: Boolean) {
         val active = tabManager.activeTab ?: return
         val content = active.content
@@ -1958,6 +2010,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val isJavaTab = active.extension.equals("java", ignoreCase = true) || tabId.endsWith(".java")
         val projectRoot = storageModule.activeProjectRootDir
         val enabledDeps = _uiState.value.enabledDependencyKeys
+        val namespace = storageModule.activePackageName
 
         val openTabsSnapshot = tabManager.tabsSnapshot
 
@@ -1971,8 +2024,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             canUndo = tabManager.canUndoActive(),
             canRedo = tabManager.canRedoActive(),
             statusBannerMessage = transientBanner,
-            completionPrefix = if (!computeCompletions && !forceCompletions) "" else _uiState.value.completionPrefix,
-            completionCandidates = if (!computeCompletions && !forceCompletions) emptyList() else _uiState.value.completionCandidates
+            completionPrefix = "",
+            completionCandidates = emptyList()
         )
 
         // 2. Compute AST analysis and dynamic code completion off the main thread
@@ -1990,35 +2043,21 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 completionEngine.librarySymbolIndexer.updateInMemorySource(tabId, content)
             }
 
-            val snapshot = codeAnalyzer.analyze(content)
+            val snapshot = if (isJavaTab) codeAnalyzer.analyze(content)
+                else AnalysisSnapshot("", "", emptyList(), emptyList(), countLinesUpTo(content, content.length), 0, 0)
             val cursorLine = countLinesUpTo(content, cursor)
-            val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine)
+            val breadcrumb = if (isJavaTab) codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine) else ""
 
             val (prefix, candidates) = if (computeCompletions || forceCompletions) {
-                val ctx = completionEngine.extractPrefix(content, cursor)
-                val list = completionEngine.suggest(
-                    content,
-                    cursor,
-                    snapshot.symbols,
-                    projectRoot,
-                    enabledDeps,
-                    forceCompletions
-                )
-                val displayPrefix = if (ctx.prefix.isNotEmpty()) {
-                    ctx.prefix
-                } else if (ctx.receiver.isNotEmpty()) {
-                    ctx.receiver + "."
-                } else {
-                    ""
-                }
-                displayPrefix to list
+                editorCompletions(active, snapshot, projectRoot, enabledDeps, openTabsSnapshot, namespace, forceCompletions)
             } else {
                 "" to emptyList()
             }
 
             withContext(Dispatchers.Main) {
                 val latestActive = tabManager.activeTab
-                if (latestActive != null && latestActive.id == tabId && latestActive.content == content) {
+                if (latestActive != null && latestActive.id == tabId && latestActive.content == content &&
+                    latestActive.cursorIndex == cursor && storageModule.activeProjectRootDir == projectRoot) {
                     val cur = _uiState.value
                     if (cur.analysisSnapshot != snapshot ||
                         cur.scopeBreadcrumb != breadcrumb ||
@@ -2131,7 +2170,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 writtenNode.extension,
                 templateContent
             )
-            if (templateContent.length <= 12_000) {
+            if (writtenNode.extension.equals("java", ignoreCase = true) && templateContent.length <= 12_000) {
                 completionEngine.librarySymbolIndexer.updateInMemorySource(writtenNode.path, templateContent)
             }
             storageModule.setLastOpenFileRelativePath(writtenNode.path)
@@ -2162,12 +2201,16 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun syncState(computeCompletions: Boolean, forceCompletions: Boolean) {
+        completionAnalysisJob?.cancel()
         val active = tabManager.activeTab
         val content = active?.content.orEmpty()
         val cursor = active?.cursorIndex ?: 0
+        val isJavaTab = active?.extension.equals("java", ignoreCase = true)
         val isLargeBuffer = content.length > 12_000 && !computeCompletions && !forceCompletions
 
-        val snapshot = if (isLargeBuffer) {
+        val snapshot = if (!isJavaTab) {
+            AnalysisSnapshot("", "", emptyList(), emptyList(), countLinesUpTo(content, content.length), 0, 0)
+        } else if (isLargeBuffer) {
             if (_uiState.value.activeTabId == tabManager.activeTabId) {
                 _uiState.value.analysisSnapshot
             } else {
@@ -2211,20 +2254,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             merged.values.toList()
         }
 
-        val (prefix, candidates) = if (active != null && (computeCompletions || forceCompletions)) {
-            val ctx = completionEngine.extractPrefix(content, cursor)
-            val list = completionEngine.suggest(
-                content,
-                cursor,
-                snapshot.symbols,
-                storageModule.activeProjectRootDir,
-                enabledDepKeys,
-                forceCompletions
-            )
-            ctx.prefix to list
-        } else {
-            "" to emptyList()
-        }
+        // All completion work, including disk-backed resource indexing, runs off the UI thread.
+        val prefix = ""
+        val candidates = emptyList<CompletionCandidate>()
 
         val directNodes = storageModule.listDirectChildren(currentDirectoryPath, currentSearchQuery)
         val workspaces = storageModule.listWorkspaces()
@@ -2295,8 +2327,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             workspaceDirectoryNodes = workspaceDirs
         )
 
-        if (isLargeBuffer && active != null) {
-            syncEditorTypingStateAsync(computeCompletions = false, forceCompletions = false)
+        if (active != null && (isLargeBuffer || computeCompletions || forceCompletions)) {
+            syncEditorTypingStateAsync(computeCompletions, forceCompletions)
         }
     }
 
@@ -2549,3 +2581,4 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 }
+

@@ -733,7 +733,8 @@ fun JavaEditorCanvas(
                                     val splicedFullCursor = (curWinStart + newLocalStart).coerceIn(0, splicedFullText.length)
                                     val splicedFullEnd = (curWinStart + newLocalEnd).coerceIn(0, splicedFullText.length)
 
-                                    if (newWinText.length > curWinText.length && newLocalStart > 0) {
+                                    if (activeFilePath.endsWith(".java", ignoreCase = true) &&
+                                        newWinText.length > curWinText.length && newLocalStart > 0) {
                                         val typedChar = newWinText[newLocalStart - 1]
                                         if (typedChar == '\n' || typedChar == '}') {
                                             val adjusted = liveFormatter.applySmartTypingAdjustments(
@@ -1760,3 +1761,4 @@ private fun moveCursorByDirection(
         else -> safeOffset
     }
 }
+
