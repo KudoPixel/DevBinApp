@@ -106,6 +106,7 @@ import com.example.R
 import com.example.core.analyzer.AnalysisSnapshot
 import com.example.core.analyzer.CodeSymbol
 import com.example.core.completion.CompletionCandidate
+import com.example.core.completion.JavaSignatureHelpEngine
 import com.example.core.formatter.JavaSourceFormatter
 import com.example.core.lexer.JavaFastLexer
 import com.example.core.lexer.TokenSpan
@@ -286,6 +287,7 @@ fun JavaEditorCanvas(
     scopeBreadcrumb: String,
     completionPrefix: String,
     completionCandidates: List<CompletionCandidate>,
+    signatureHelp: JavaSignatureHelpEngine.Help? = null,
     statusBannerMessage: String?,
     onCodeAndCursorChange: (String, Int) -> Unit,
     onPinchZoom: (Float) -> Unit,
@@ -814,7 +816,7 @@ fun JavaEditorCanvas(
                 }
 
                 // 3. Floating Smart Code Completion Suggestions Overlay (Positioned Above or Below Active Line)
-                if (completionCandidates.isNotEmpty()) {
+                if (completionCandidates.isNotEmpty() || signatureHelp != null) {
                     val topPaddingDp = 12.dp
                     val lineClearanceDp = 4.dp
                     val edgeMarginDp = 4.dp
@@ -878,6 +880,7 @@ fun JavaEditorCanvas(
                             CompletionPopupOverlay(
                                 prefixLabel = completionPrefix,
                                 candidates = completionCandidates,
+                                signatureHelp = signatureHelp,
                                 onSelectCandidate = onAcceptCompletion,
                                 onDismiss = onDismissCompletion,
                                 maxPopupHeight = effectiveMaxHeightDp
@@ -896,6 +899,7 @@ fun JavaEditorCanvas(
                             CompletionPopupOverlay(
                                 prefixLabel = completionPrefix,
                                 candidates = completionCandidates,
+                                signatureHelp = signatureHelp,
                                 onSelectCandidate = onAcceptCompletion,
                                 onDismiss = onDismissCompletion,
                                 maxPopupHeight = effectiveMaxHeightDp
@@ -1761,4 +1765,5 @@ private fun moveCursorByDirection(
         else -> safeOffset
     }
 }
+
 

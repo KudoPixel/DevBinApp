@@ -473,6 +473,71 @@ public final class LibrarySymbolIndexModule {
         return combined;
     }
 
+    /** Read only the requested SDK class and its superclass, not the entire android.jar. */
+    public List<CompletionCandidate> getSdkMethodSignatures(String fqcn, File projectRootDir) {
+        File filesDir = resolveAppFilesDir(projectRootDir);
+        if (filesDir == null || fqcn == null || !fqcn.startsWith("android.")) return Collections.emptyList();
+        File jar = new File(filesDir, "tools/android-sdk/platforms/android-36/android.jar");
+        if (!jar.isFile()) {
+            File[] platforms = new File(filesDir, "tools/android-sdk/platforms").listFiles(File::isDirectory);
+            int latest = -1;
+            if (platforms != null) for (File platform : platforms) {
+                try {
+                    int api = Integer.parseInt(platform.getName().replaceFirst("^android-", ""));
+                    File candidate = new File(platform, "android.jar");
+                    if (api > latest && candidate.isFile()) { latest = api; jar = candidate; }
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        if (!jar.isFile()) return Collections.emptyList();
+        String key = jar.getAbsolutePath() + "|" + jar.lastModified() + "|" + jar.length() + "|" + fqcn;
+        List<CompletionCandidate> cached = sdkMethodCache.get(key);
+        if (cached != null) return cached;
+        List<CompletionCandidate> result = new ArrayList<>();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar)) {
+            String current = fqcn;
+            Set<String> visited = new LinkedHashSet<>();
+            while (current != null && !current.isEmpty() && visited.add(current) && visited.size() <= 20) {
+                String path = current.replace('.', '/') + ".class";
+                java.util.zip.ZipEntry entry = zip.getEntry(path);
+                while (entry == null && path.lastIndexOf('/') >= 0) {
+                    int separator = path.lastIndexOf('/');
+                    path = path.substring(0,separator) + "$" + path.substring(separator+1);
+                    entry = zip.getEntry(path);
+                }
+                if (entry == null) break;
+                BytecodeClassFileExtractor.ExtractedClassInfo cls;
+                try (java.io.InputStream in = zip.getInputStream(entry)) {
+                    cls = bytecodeExtractor.parseClassStream(in);
+                }
+                if (cls == null) break;
+                for (BytecodeClassFileExtractor.ExtractedMember m : cls.members) {
+                    if (!m.isMethod) continue;
+                    StringBuilder sig = new StringBuilder(cls.simpleName).append('.').append(m.name).append('(');
+                    for (int i=0; i<m.parameterTypes.size(); i++) {
+                        if (i>0) sig.append(", ");
+                        String type = m.parameterTypes.get(i);
+                        if (m.isVarArgs && i==m.parameterTypes.size()-1 && type.endsWith("[]")) {
+                            type = type.substring(0,type.length()-2)+"...";
+                        }
+                        sig.append(type);
+                        if (i<m.parameterNames.size() && !m.parameterNames.get(i).isEmpty()) sig.append(' ').append(m.parameterNames.get(i));
+                    }
+                    sig.append(')');
+                    result.add(new CompletionCandidate(m.name,m.name+"()",sig.toString(),m.returnOrFieldType,
+                            SuggestionKind.METHOD,m.parameterTypes.isEmpty()?0:1,200));
+                }
+                current = cls.superClassFqcn;
+            }
+        } catch (Exception ignored) {}
+        List<CompletionCandidate> immutable = Collections.unmodifiableList(result);
+        if (sdkMethodCache.size() >= 128) sdkMethodCache.clear();
+        sdkMethodCache.put(key,immutable);
+        return immutable;
+    }
+
+    private final Map<String,List<CompletionCandidate>> sdkMethodCache = new ConcurrentHashMap<>();
+
     private List<CachedArchiveEntry> resolveActiveArchiveEntries(
             File projectRootDir,
             Set<String> enabledDependencyKeys
@@ -699,7 +764,14 @@ public final class LibrarySymbolIndexModule {
                         sig.append(displayOwner).append('.').append(m.name).append('(');
                         for (int i = 0; i < m.parameterTypes.size(); i++) {
                             if (i > 0) sig.append(", ");
-                            sig.append(m.parameterTypes.get(i));
+                            String type = m.parameterTypes.get(i);
+                            if (m.isVarArgs && i == m.parameterTypes.size()-1 && type.endsWith("[]")) {
+                                type = type.substring(0,type.length()-2) + "...";
+                            }
+                            sig.append(type);
+                            if (i < m.parameterNames.size() && !m.parameterNames.get(i).isEmpty()) {
+                                sig.append(' ').append(m.parameterNames.get(i));
+                            }
                         }
                         sig.append(')');
                         int backOffset = m.parameterTypes.isEmpty() ? 0 : 1;
@@ -1030,3 +1102,4 @@ public final class LibrarySymbolIndexModule {
     }
 
 }
+

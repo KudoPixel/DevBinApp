@@ -38,6 +38,8 @@ public final class BytecodeClassFileExtractor {
         public final String name;
         public final String returnOrFieldType;
         public final List<String> parameterTypes;
+        public final List<String> parameterNames;
+        public final boolean isVarArgs;
         public final boolean isMethod;
         public final boolean isStatic;
         public final boolean isFinal;
@@ -50,8 +52,16 @@ public final class BytecodeClassFileExtractor {
                 boolean isStatic,
                 boolean isFinal
         ) {
+            this(name, returnOrFieldType, parameterTypes, Collections.emptyList(), false, isMethod, isStatic, isFinal);
+        }
+
+        private ExtractedMember(String name, String returnOrFieldType, List<String> parameterTypes,
+                                List<String> parameterNames, boolean isVarArgs, boolean isMethod,
+                                boolean isStatic, boolean isFinal) {
             this.name = name;
             this.returnOrFieldType = returnOrFieldType;
+            this.parameterNames = parameterNames;
+            this.isVarArgs = isVarArgs;
             this.parameterTypes = parameterTypes;
             this.isMethod = isMethod;
             this.isStatic = isStatic;
@@ -307,7 +317,7 @@ public final class BytecodeClassFileExtractor {
             int mFlags = dis.readUnsignedShort();
             int mNameIdx = dis.readUnsignedShort();
             int mDescIdx = dis.readUnsignedShort();
-            skipAttributes(dis);
+            List<String> parameterNames = readMethodParameterNames(dis, utf8Pool);
 
             if ((mFlags & ACC_PUBLIC) != 0
                     && (mFlags & ACC_SYNTHETIC) == 0
@@ -320,6 +330,8 @@ public final class BytecodeClassFileExtractor {
                             mName,
                             parsed.returnType,
                             parsed.paramTypes,
+                            parameterNames.size() == parsed.paramTypes.size() ? parameterNames : Collections.emptyList(),
+                            (mFlags & 0x0080) != 0,
                             true,
                             (mFlags & ACC_STATIC) != 0,
                             (mFlags & ACC_FINAL) != 0
@@ -344,6 +356,28 @@ public final class BytecodeClassFileExtractor {
                 remaining -= skipped;
             }
         }
+    }
+
+    private static List<String> readMethodParameterNames(DataInputStream dis, String[] pool) throws IOException {
+        List<String> names = Collections.emptyList();
+        int attrCount = dis.readUnsignedShort();
+        for (int a=0; a<attrCount; a++) {
+            String kind = safeUtf8(dis.readUnsignedShort(), pool);
+            int length = dis.readInt();
+            if (length < 0) throw new IOException("Invalid attribute length");
+            if ("MethodParameters".equals(kind) && length >= 1 && length <= 1021) {
+                int count = dis.readUnsignedByte();
+                int remaining = length - 1;
+                if (remaining == count * 4) {
+                    names = new ArrayList<>(count);
+                    for (int i=0; i<count; i++) {
+                        names.add(safeUtf8(dis.readUnsignedShort(), pool));
+                        dis.readUnsignedShort();
+                    }
+                } else skipFully(dis, remaining);
+            } else skipFully(dis, length);
+        }
+        return names;
     }
 
     private static void skipAttributes(DataInputStream dis) throws IOException {
@@ -471,3 +505,4 @@ public final class BytecodeClassFileExtractor {
         return sb.toString();
     }
 }
+

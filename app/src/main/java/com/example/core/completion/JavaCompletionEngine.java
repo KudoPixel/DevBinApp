@@ -415,6 +415,45 @@ public final class JavaCompletionEngine {
         return matches;
     }
 
+    /** Resolve the exact method at a call site using the existing classpath and receiver resolver. */
+    public JavaSignatureHelpEngine.Help signatureHelp(CharSequence source, int cursorOffset,
+            List<CodeSymbol> documentSymbols, File projectRootDir, Set<String> enabledDependencyKeys) {
+        JavaSignatureHelpEngine engine = new JavaSignatureHelpEngine();
+        JavaSignatureHelpEngine.Call call = engine.findCall(source, cursorOffset);
+        if (call == null) return null;
+        // Don't show call help inside a method's own declaration.
+        int callLine = 1;
+        for (int i=0; i<call.nameEnd; i++) if (source.charAt(i)=='\n') callLine++;
+        if (documentSymbols != null) for (CodeSymbol symbol : documentSymbols) {
+            if (symbol.getKind() == CodeSymbol.Kind.METHOD && symbol.getName().equals(call.name)
+                    && symbol.getLineNumber() == callLine) {
+                int start = call.nameEnd - call.name.length();
+                int before = start;
+                while (before > 0 && Character.isWhitespace(source.charAt(before-1))) before--;
+                String returnType = symbol.getReturnOrFieldType();
+                int typeStart = before - returnType.length();
+                if (before < start && typeStart >= 0 && !returnType.isEmpty()
+                        && source.subSequence(typeStart,before).toString().equals(returnType)
+                        && (typeStart == 0 || !Character.isJavaIdentifierPart(source.charAt(typeStart-1)))) return null;
+            }
+        }
+        PrefixContext prefix = extractPrefix(source, call.nameEnd);
+        SourceContext context = parseSourceContext(source, call.nameEnd, documentSymbols);
+        List<CompletionCandidate> matches = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String receiver = prefix.getReceiver().isEmpty() ? "this" : prefix.getReceiver();
+        addReceiverMemberSuggestions(receiver, call.name.toLowerCase(Locale.US), context,
+                documentSymbols, projectRootDir, enabledDependencyKeys, matches, seen);
+        String type = ("this".equals(receiver) || "super".equals(receiver))
+                ? context.superClassName : resolveReceiverExpressionType(receiver, context, projectRootDir, enabledDependencyKeys);
+        if (!type.isEmpty()) {
+            String fqcn = librarySymbolIndexer.resolveClassFqcn(type, projectRootDir, enabledDependencyKeys,
+                    context.importedTypes, context.packageName);
+            matches.addAll(librarySymbolIndexer.getSdkMethodSignatures(fqcn, projectRootDir));
+        }
+        return engine.fromCandidates(call, matches);
+    }
+
     private void addReceiverMemberSuggestions(
             String receiver,
             String lowerPrefix,
@@ -1095,3 +1134,4 @@ public final class JavaCompletionEngine {
         return Collections.unmodifiableList(list);
     }
 }
+

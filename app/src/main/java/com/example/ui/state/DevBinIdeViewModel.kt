@@ -12,6 +12,7 @@ import com.example.core.completion.AndroidResourceCompletion
 import com.example.core.completion.CompletionCandidate
 import com.example.core.completion.JavaAutoImportModule
 import com.example.core.completion.JavaCompletionEngine
+import com.example.core.completion.JavaSignatureHelpEngine
 import com.example.core.dependencies.DependencyArtifactItem
 import com.example.core.dependencies.GradleDependencyFilePatcher
 import com.example.core.dependencies.MavenRepositoryCatalogModule
@@ -76,6 +77,7 @@ data class DevBinWorkspaceUiState(
     val scopeBreadcrumb: String = "",
     val completionPrefix: String = "",
     val completionCandidates: List<CompletionCandidate> = emptyList(),
+    val signatureHelp: JavaSignatureHelpEngine.Help? = null,
     val directoryNodes: List<VfsNode> = emptyList(),
     val fileSearchQuery: String = "",
     val isFileManagerOpen: Boolean = false,
@@ -1796,39 +1798,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             val safeCursor = newCursorIndex.coerceIn(0, newText.length)
             if (oldCursor == safeCursor) return
             tabManager.updateActiveBuffer(newText, safeCursor)
-            val currentSnap = _uiState.value.analysisSnapshot
-            if (newText.length <= 8192) {
-                val cursorLine = countLinesUpTo(newText, safeCursor)
-                val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
-                _uiState.value = _uiState.value.copy(
-                    activeCursorIndex = safeCursor,
-                    scopeBreadcrumb = breadcrumb,
-                    completionPrefix = "",
-                    completionCandidates = emptyList()
-                )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    activeCursorIndex = safeCursor,
-                    completionPrefix = "",
-                    completionCandidates = emptyList()
-                )
-                val tabId = active.id
-                completionAnalysisJob?.cancel()
-                completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
-                    val cursorLine = countLinesUpTo(newText, safeCursor)
-                    val breadcrumb = codeAnalyzer.resolveActiveScopeBreadcrumb(currentSnap, cursorLine)
-                    withContext(Dispatchers.Main) {
-                        val latestActive = tabManager.activeTab
-                        if (latestActive != null &&
-                            latestActive.id == tabId &&
-                            latestActive.cursorIndex == safeCursor &&
-                            _uiState.value.scopeBreadcrumb != breadcrumb
-                        ) {
-                            _uiState.value = _uiState.value.copy(scopeBreadcrumb = breadcrumb)
-                        }
-                    }
-                }
-            }
+            // Cursor-only movement can enter/leave a call or change its active argument.
+            syncEditorTypingStateAsync(computeCompletions = false, forceCompletions = false)
         }
     }
 
@@ -1929,7 +1900,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         completionAnalysisJob?.cancel()
         _uiState.value = _uiState.value.copy(
             completionPrefix = "",
-            completionCandidates = emptyList()
+            completionCandidates = emptyList(),
+            signatureHelp = null
         )
     }
 
@@ -2025,7 +1997,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             canRedo = tabManager.canRedoActive(),
             statusBannerMessage = transientBanner,
             completionPrefix = "",
-            completionCandidates = emptyList()
+            completionCandidates = emptyList(),
+            signatureHelp = if (isJavaTab && _uiState.value.activeTabId == tabId) _uiState.value.signatureHelp else null
         )
 
         // 2. Compute AST analysis and dynamic code completion off the main thread
@@ -2054,6 +2027,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 "" to emptyList()
             }
 
+            val signatureHelp = if (isJavaTab) completionEngine.signatureHelp(
+                content, cursor, snapshot.symbols, projectRoot, enabledDeps
+            ) else null
+
             withContext(Dispatchers.Main) {
                 val latestActive = tabManager.activeTab
                 if (latestActive != null && latestActive.id == tabId && latestActive.content == content &&
@@ -2062,13 +2039,15 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                     if (cur.analysisSnapshot != snapshot ||
                         cur.scopeBreadcrumb != breadcrumb ||
                         cur.completionPrefix != prefix ||
-                        cur.completionCandidates != candidates
+                        cur.completionCandidates != candidates ||
+                        cur.signatureHelp != signatureHelp
                     ) {
                         _uiState.value = cur.copy(
                             analysisSnapshot = snapshot,
                             scopeBreadcrumb = breadcrumb,
                             completionPrefix = prefix,
-                            completionCandidates = candidates
+                            completionCandidates = candidates,
+                            signatureHelp = signatureHelp
                         )
                     }
                 }
@@ -2205,6 +2184,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val active = tabManager.activeTab
         val content = active?.content.orEmpty()
         val cursor = active?.cursorIndex ?: 0
+        val oldState = _uiState.value
+        val sameEditorPosition = active != null && oldState.activeTabId == active.id &&
+            oldState.activeCodeContent == content && oldState.activeCursorIndex == cursor
         val isJavaTab = active?.extension.equals("java", ignoreCase = true)
         val isLargeBuffer = content.length > 12_000 && !computeCompletions && !forceCompletions
 
@@ -2285,6 +2267,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             scopeBreadcrumb = breadcrumb,
             completionPrefix = prefix,
             completionCandidates = candidates,
+            signatureHelp = if (sameEditorPosition && isJavaTab) oldState.signatureHelp else null,
             directoryNodes = directNodes,
             fileSearchQuery = currentSearchQuery,
             isFileManagerOpen = isFileSheetVisible,
@@ -2327,7 +2310,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             workspaceDirectoryNodes = workspaceDirs
         )
 
-        if (active != null && (isLargeBuffer || computeCompletions || forceCompletions)) {
+        if (active != null && ((isJavaTab && !sameEditorPosition) || isLargeBuffer || computeCompletions || forceCompletions)) {
             syncEditorTypingStateAsync(computeCompletions, forceCompletions)
         }
     }
@@ -2581,4 +2564,5 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 }
+
 

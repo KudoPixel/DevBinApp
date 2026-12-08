@@ -218,6 +218,7 @@ fun DevBinWorkspaceScreen(
                             scopeBreadcrumb = state.scopeBreadcrumb,
                             completionPrefix = state.completionPrefix,
                             completionCandidates = state.completionCandidates,
+                            signatureHelp = state.signatureHelp,
                             statusBannerMessage = state.statusBannerMessage,
                             onCodeAndCursorChange = ideViewModel::onCodeAndCursorEdited,
                             onPinchZoom = ideViewModel::onPinchZoom,
@@ -317,3 +318,4 @@ fun DevBinWorkspaceScreen(
         }
     }
 }
+

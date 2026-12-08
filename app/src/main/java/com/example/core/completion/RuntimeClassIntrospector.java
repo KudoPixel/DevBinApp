@@ -240,7 +240,13 @@ public final class RuntimeClassIntrospector {
                 sigBuilder.append(declaring.getSimpleName()).append('.').append(mName).append('(');
                 for (int i = 0; i < paramTypes.length; i++) {
                     if (i > 0) sigBuilder.append(", ");
-                    sigBuilder.append(formatTypeSimpleName(paramTypes[i]));
+                    String type = formatTypeSimpleName(paramTypes[i]);
+                    if (method.isVarArgs() && i == paramTypes.length - 1 && type.endsWith("[]")) {
+                        type = type.substring(0, type.length()-2) + "...";
+                    }
+                    sigBuilder.append(type);
+                    String name = reflectedParameterName(method, i);
+                    if (!name.isEmpty()) sigBuilder.append(' ').append(name);
                 }
                 sigBuilder.append(')');
 
@@ -250,8 +256,8 @@ public final class RuntimeClassIntrospector {
                 // Prioritize methods declared directly on the target class and high-utility SDK methods
                 int baseScore = computeMethodPriority(clazz, declaring, mName, isObjectMethod);
 
-                // Dedup Key: method name + parameter count so overloaded variants remain clean
-                String dedupKey = mName + "#" + paramTypes.length;
+                // Equal arity does not imply equal overloads.
+                String dedupKey = mName + java.util.Arrays.toString(paramTypes);
                 CompletionCandidate candidate = new CompletionCandidate(
                         mName,
                         insertText,
@@ -462,6 +468,16 @@ public final class RuntimeClassIntrospector {
         List<CompletionCandidate> unmodifiable = Collections.unmodifiableList(new ArrayList<>(byFqcn.values()));
         cachedDiscoverableClasses = unmodifiable;
         return unmodifiable;
+    }
+
+    private static String reflectedParameterName(Method method, int index) {
+        // getParameters() is not present on all supported Android versions.
+        try {
+            java.lang.reflect.Parameter parameter = method.getParameters()[index];
+            return parameter.isNamePresent() ? parameter.getName() : "";
+        } catch (LinkageError | RuntimeException ignored) {
+            return "";
+        }
     }
 
     /**
@@ -686,3 +702,4 @@ public final class RuntimeClassIntrospector {
         }
     }
 }
+
