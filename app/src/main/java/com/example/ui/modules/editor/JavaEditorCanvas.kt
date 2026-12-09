@@ -1,5 +1,12 @@
 package com.example.ui.modules.editor
 
+import com.example.ui.theme.DevBinDimensions
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -138,15 +145,10 @@ import com.example.ui.theme.TextLowContrast
 import com.example.ui.theme.TextMediumContrast
 import kotlin.math.roundToInt
 
-private val QUICK_JAVA_SYMBOLS = listOf(
-    "{", "}", "(", ")", "[", "]", ";", ".", "=", "\"", "    "
-)
-
-private const val BASE_CODE_FONT_SP = 13.5f
-private const val BASE_LINE_HEIGHT_UNIT = 21f
+private const val BASE_CODE_FONT_SP = DevBinDimensions.CodeFont
+private const val BASE_LINE_HEIGHT_UNIT = DevBinDimensions.CodeLine
 private const val BASE_GUTTER_FONT_SP = 12f
 private const val BASE_GUTTER_TAG_SP = 9f
-private const val BASE_GUTTER_WIDTH_DP = 56f
 
 /**
  * Maximum number of lines above and below the active edit window center kept inside the live
@@ -171,101 +173,6 @@ private class ActiveWindowEditState(
     var lastSentText: String,
     var lastSentCursor: Int
 )
-
-/**
- * Fast O(1) line-table index with O(log N) binary search for line/column resolution
- * and zero-allocation per-line String & TokenSpan array caching for 120 FPS scroll rendering.
- */
-private class EditorLineIndex(
-    val text: String,
-    val lineStarts: IntArray,
-    val maxLineCharLength: Int
-) {
-    val lineCount: Int get() = lineStarts.size
-    private val cachedLines = arrayOfNulls<String>(lineStarts.size)
-    private val cachedTokens = arrayOfNulls<List<TokenSpan>>(lineStarts.size)
-
-    fun lineStart(lineNumber1Based: Int): Int {
-        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
-        return lineStarts[idx]
-    }
-
-    fun lineEnd(lineNumber1Based: Int): Int {
-        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
-        return if (idx + 1 < lineStarts.size) {
-            val nextStart = lineStarts[idx + 1]
-            if (nextStart > 0 && text[nextStart - 1] == '\n') nextStart - 1 else nextStart
-        } else {
-            text.length
-        }
-    }
-
-    fun getLineText(lineNumber1Based: Int): String {
-        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
-        val existing = cachedLines[idx]
-        if (existing != null) return existing
-        val start = lineStarts[idx]
-        val end = if (idx + 1 < lineStarts.size) {
-            val nextStart = lineStarts[idx + 1]
-            if (nextStart > 0 && text[nextStart - 1] == '\n') nextStart - 1 else nextStart
-        } else {
-            text.length
-        }
-        val slice = if (start < end) text.substring(start, end) else ""
-        cachedLines[idx] = slice
-        return slice
-    }
-
-    fun getLineTokens(lineNumber1Based: Int, lexer: JavaFastLexer): List<TokenSpan> {
-        val idx = (lineNumber1Based - 1).coerceIn(0, lineStarts.size - 1)
-        val existing = cachedTokens[idx]
-        if (existing != null) return existing
-        val lineStr = getLineText(lineNumber1Based)
-        val tokens = if (lineStr.isEmpty()) emptyList() else lexer.tokenize(lineStr)
-        cachedTokens[idx] = tokens
-        return tokens
-    }
-
-    fun lineAndColumnAt(offset: Int): Pair<Int, Int> {
-        val safeOffset = offset.coerceIn(0, text.length)
-        var low = 0
-        var high = lineStarts.size - 1
-        while (low <= high) {
-            val mid = (low + high) ushr 1
-            if (lineStarts[mid] <= safeOffset) {
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        val lineIdx = high.coerceAtLeast(0)
-        return (lineIdx + 1) to (safeOffset - lineStarts[lineIdx] + 1)
-    }
-}
-
-private fun buildEditorLineIndex(text: String): EditorLineIndex {
-    val len = text.length
-    var count = 1
-    for (i in 0 until len) {
-        if (text[i] == '\n') count++
-    }
-    val starts = IntArray(count)
-    starts[0] = 0
-    var lineIdx = 1
-    var prevStart = 0
-    var maxLineChars = 0
-    for (i in 0 until len) {
-        if (text[i] == '\n') {
-            val lineLen = i - prevStart
-            if (lineLen > maxLineChars) maxLineChars = lineLen
-            starts[lineIdx++] = i + 1
-            prevStart = i + 1
-        }
-    }
-    val tailLen = len - prevStart
-    if (tailLen > maxLineChars) maxLineChars = tailLen
-    return EditorLineIndex(text, starts, maxLineChars)
-}
 
 /**
  * Isolated Java Code Editor Canvas & Bottom Workspace Bar module.
@@ -303,6 +210,8 @@ fun JavaEditorCanvas(
     onSaveActiveFile: () -> Unit = {},
     onSaveAllFiles: () -> Unit = {},
     onHeaderBarVisibilityChange: (Boolean) -> Unit = {},
+    focusMode: Boolean = false,
+    onToggleFocusMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val syntaxTransformation = remember { JavaSyntaxVisualTransformation() }
@@ -356,7 +265,7 @@ fun JavaEditorCanvas(
     val scaledLineRowHeightDp = zoomMetrics.scaleMetric(BASE_LINE_HEIGHT_UNIT, zoomScale).dp
     val scaledGutterFontDp = zoomMetrics.scaleMetric(BASE_GUTTER_FONT_SP, zoomScale).dp
     val scaledGutterTagDp = zoomMetrics.scaleMetric(BASE_GUTTER_TAG_SP, zoomScale).dp
-    val scaledGutterWidthDp = zoomMetrics.scaleMetric(BASE_GUTTER_WIDTH_DP, zoomScale).dp
+    val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
     // Lock TextUnits to exact pixel density of Dp so system fontScale never causes vertical drift between Gutter and Code lines
     val scaledCodeFontSp = with(density) { scaledCodeFontDp.toSp() }
@@ -439,10 +348,13 @@ fun JavaEditorCanvas(
         }
     }
 
-    val lineIndex = remember(fullCodeText) {
-        buildEditorLineIndex(fullCodeText)
+    val indexHolder = remember(activeTabId) { arrayOf(buildEditorLineIndex(fullCodeText)) }
+    val lineIndex = remember(activeTabId, fullCodeText) {
+        indexHolder[0].updated(fullCodeText).also { indexHolder[0] = it }
     }
     val totalLines = lineIndex.lineCount
+    val scaledGutterWidthDp = (12.dp + scaledGutterTagDp * 0.7f +
+        scaledGutterFontDp * (totalLines.toString().length * 0.65f)).coerceAtLeast(28.dp)
 
     val (currentLine, currentColumn) = remember(lineIndex, fullSelectionStart) {
         lineIndex.lineAndColumnAt(fullSelectionStart)
@@ -512,7 +424,7 @@ fun JavaEditorCanvas(
     // Auto-scroll viewport only when cursor line or selection offset moves outside visible area
     LaunchedEffect(currentLine, fullSelectionStart) {
         if (viewportHeightPx <= 0) return@LaunchedEffect
-        val topPadPx = with(density) { 12.dp.toPx() }
+        val topPadPx = with(density) { DevBinDimensions.CodeVertical.toPx() }
         val rowHeightPx = with(density) { scaledLineRowHeightDp.toPx() }
         val lineTopPx = topPadPx + (currentLine - 1) * rowHeightPx
         val lineBottomPx = lineTopPx + rowHeightPx
@@ -569,7 +481,7 @@ fun JavaEditorCanvas(
             )
         } else {
             // 1. Java Scope Breadcrumb Bar
-            AstBreadcrumbStrip(
+            if ((!keyboardVisible && !focusMode) || statusBannerMessage != null || analysisSnapshot.diagnostics.isNotEmpty()) AstBreadcrumbStrip(
                 breadcrumb = scopeBreadcrumb.ifEmpty { activeFilePath },
                 isValid = analysisSnapshot.isStructurallyValid,
                 diagnosticCount = analysisSnapshot.diagnostics.size,
@@ -617,11 +529,11 @@ fun JavaEditorCanvas(
                     val estimatedContentWidthDp = remember(lineIndex.maxLineCharLength, scaledCodeFontDp, codeViewportWidthDp) {
                         val charWidthDp = scaledCodeFontDp * 0.62f
                         maxOf(
-                            (charWidthDp * (lineIndex.maxLineCharLength + 8)).coerceIn(360.dp, 2000.dp),
+                            (charWidthDp * (lineIndex.maxLineCharLength + 4)).coerceIn(80.dp, 2000.dp),
                             codeViewportWidthDp.coerceAtMost(2000.dp)
                         )
                     }
-                    val innerTextWidthDp = (estimatedContentWidthDp - 24.dp).coerceIn(320.dp, 1976.dp)
+                    val innerTextWidthDp = (estimatedContentWidthDp - DevBinDimensions.CodeHorizontal * 2).coerceIn(64.dp, 1988.dp)
                     val handleOffWindowCursorMove: (Int) -> Unit = { newCursor ->
                         activeWindowComposition = null
                         editState.fullSelStart = newCursor
@@ -665,7 +577,7 @@ fun JavaEditorCanvas(
                                 .width(estimatedContentWidthDp)
                                 .fillMaxHeight()
                                 .verticalScroll(verticalScrollState)
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .padding(horizontal = DevBinDimensions.CodeHorizontal, vertical = DevBinDimensions.CodeVertical)
                         ) {
                             if (topSpacerLines > 0) {
                                 ChunkedVirtualLineSpacer(
@@ -817,7 +729,7 @@ fun JavaEditorCanvas(
 
                 // 3. Floating Smart Code Completion Suggestions Overlay (Positioned Above or Below Active Line)
                 if (completionCandidates.isNotEmpty() || signatureHelp != null) {
-                    val topPaddingDp = 12.dp
+                    val topPaddingDp = DevBinDimensions.CodeVertical
                     val lineClearanceDp = 4.dp
                     val edgeMarginDp = 4.dp
                     val minUsablePopupHeightDp = 58.dp
@@ -863,11 +775,10 @@ fun JavaEditorCanvas(
                     val availableAboveDp = (clampedLineTopDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
                     val availableBelowDp = (viewportHeightDp - clampedLineBottomDp - lineClearanceDp - edgeMarginDp).coerceAtLeast(0.dp)
 
-                    val showAbove = availableAboveDp >= minUsablePopupHeightDp ||
-                        (availableAboveDp > availableBelowDp && availableBelowDp < minUsablePopupHeightDp)
+                    val showAbove = availableAboveDp >= availableBelowDp
 
-                    if (showAbove) {
-                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableAboveDp).coerceAtLeast(44.dp)
+                    if (showAbove && availableAboveDp >= minUsablePopupHeightDp) {
+                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableAboveDp)
                         val aboveContainerHeightDp = (clampedLineTopDp - lineClearanceDp).coerceAtLeast(effectiveMaxHeightDp)
                         Box(
                             modifier = Modifier
@@ -886,8 +797,8 @@ fun JavaEditorCanvas(
                                 maxPopupHeight = effectiveMaxHeightDp
                             )
                         }
-                    } else {
-                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableBelowDp).coerceAtLeast(44.dp)
+                    } else if (availableBelowDp >= minUsablePopupHeightDp) {
+                        val effectiveMaxHeightDp = minOf(maxDefinedHeightDp, availableBelowDp)
                         val belowTopOffsetDp = (clampedLineBottomDp + lineClearanceDp).coerceAtLeast(0.dp)
                         Box(
                             modifier = Modifier
@@ -985,15 +896,16 @@ fun JavaEditorCanvas(
                 )
             }
 
-            // 4. Quick Java Symbol Insertion Bar
-            QuickSymbolBar(
-                onInsertSymbol = onInsertSnippetOrSymbol
-            )
+            // Quick symbols are integrated into the bottom toolbar while the IME is visible.
         }
 
         // 5. Unified Single-Row Bottom Navigation & Action Bar
         BottomWorkspaceBar(
             hasActiveFile = activeTabId.isNotEmpty(),
+            keyboardVisible = keyboardVisible,
+            focusMode = focusMode,
+            onToggleFocusMode = onToggleFocusMode,
+            onInsertSymbol = onInsertSnippetOrSymbol,
             currentLine = currentLine,
             currentColumn = currentColumn,
             zoomPercent = zoomPercent,
@@ -1081,8 +993,8 @@ private fun VirtualizedOffWindowCodeCanvas(
     minCanvasWidthDp: Dp
 ) {
     val totalLines = lineIndex.lineCount
-    val verticalPaddingDp = 12.dp
-    val horizontalPaddingDp = 12.dp
+    val verticalPaddingDp = DevBinDimensions.CodeVertical
+    val horizontalPaddingDp = DevBinDimensions.CodeHorizontal
 
     val activeRowTint = remember { FlatPurpleSurface.copy(alpha = 0.22f) }
     val lexer = remember { JavaFastLexer() }
@@ -1192,7 +1104,7 @@ private fun VirtualizedEditorGutter(
     gutterFontSp: TextUnit,
     gutterTagSp: TextUnit
 ) {
-    val verticalPaddingDp = 12.dp
+    val verticalPaddingDp = DevBinDimensions.CodeVertical
 
     val activeHighlightColor = remember { FlatPurpleSurface.copy(alpha = 0.65f) }
     val activeLineNumberArgb = remember { FlatPurple.toArgb() }
@@ -1229,7 +1141,7 @@ private fun VirtualizedEditorGutter(
     ) {
         val topPadPx = verticalPaddingDp.toPx()
         val rowHeightPx = lineRowHeightDp.toPx().coerceAtLeast(1f)
-        val horizPadPx = 6.dp.toPx()
+        val horizPadPx = 4.dp.toPx()
 
         val scrollY = verticalScrollState.value.toFloat()
         val vpHeightPx = viewportHeightPxProvider()
@@ -1295,340 +1207,6 @@ private fun VirtualizedEditorGutter(
 
             val numPaint = if (isCurrent) activeLineNumberPaint else lineNumberPaint
             nativeCanvas.drawText(lineNum.toString(), rightTextX, rowTopY + numBaselineOffset, numPaint)
-        }
-    }
-}
-
-@Composable
-private fun AstBreadcrumbStrip(
-    breadcrumb: String,
-    isValid: Boolean,
-    diagnosticCount: Int,
-    statusBannerMessage: String?
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(DarkGrayBackground)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Code,
-                    contentDescription = null,
-                    tint = FlatBlue,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = statusBannerMessage ?: breadcrumb,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (statusBannerMessage != null) FlatGreen else TextMediumContrast,
-                        fontSize = 11.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (!isValid && diagnosticCount > 0) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(FlatRedError.copy(alpha = 0.18f))
-                        .border(
-                            width = 1.dp,
-                            color = FlatRedError.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(4.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                        .testTag("ast_status_badge"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = FlatRedError,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "$diagnosticCount Issue(s)",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = FlatRedError,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp
-                        )
-                    )
-                }
-            }
-        }
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-    }
-}
-
-@Composable
-private fun QuickSymbolBar(
-    onInsertSymbol: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(DarkGraySurface)
-    ) {
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            QUICK_JAVA_SYMBOLS.forEach { symbol ->
-                val label = if (symbol == "    ") "Tab" else symbol
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 30.dp, minHeight = 30.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(DarkGraySurfaceElevated)
-                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(5.dp))
-                        .clickable { onInsertSymbol(symbol) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("quick_symbol_$label"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = if (label == "{" || label == "}") FlatPurple else TextHighContrast,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp
-                        )
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomWorkspaceBar(
-    hasActiveFile: Boolean,
-    currentLine: Int,
-    currentColumn: Int,
-    zoomPercent: Int,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onOpenFileManager: () -> Unit,
-    onSaveActiveFile: () -> Unit,
-    onSaveAllFiles: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onTriggerCompletion: () -> Unit,
-    onFormatCode: () -> Unit,
-    onResetZoom: () -> Unit
-) {
-    var lastSaveClickTimeMs by remember { mutableLongStateOf(0L) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(DarkGraySurface)
-    ) {
-        HorizontalDivider(thickness = 1.dp, color = DarkGrayBorder)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Left: Compact single-row backgroundless white icon buttons
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                // 1. File Manager (Folder icon)
-                IconButton(
-                    onClick = onOpenFileManager,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("open_file_manager_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = stringResource(R.string.action_files),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 1.5 Save Icon Button (Single tap = Save Active File, Double tap = Save All Open Files)
-                IconButton(
-                    onClick = {
-                        val now = System.currentTimeMillis()
-                        if (now - lastSaveClickTimeMs <= 380L) {
-                            lastSaveClickTimeMs = 0L
-                            onSaveAllFiles()
-                        } else {
-                            lastSaveClickTimeMs = now
-                            onSaveActiveFile()
-                        }
-                    },
-                    enabled = hasActiveFile,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("save_file_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Save,
-                        contentDescription = "Save File (Double tap to Save All)",
-                        tint = if (hasActiveFile) Color.White else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 2. Undo
-                IconButton(
-                    onClick = onUndo,
-                    enabled = hasActiveFile && canUndo,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("undo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Undo,
-                        contentDescription = stringResource(R.string.action_undo),
-                        tint = if (hasActiveFile && canUndo) Color.White else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 3. Redo
-                IconButton(
-                    onClick = onRedo,
-                    enabled = hasActiveFile && canRedo,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("redo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Redo,
-                        contentDescription = stringResource(R.string.action_redo),
-                        tint = if (hasActiveFile && canRedo) Color.White else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 4. Code Suggestions
-                IconButton(
-                    onClick = onTriggerCompletion,
-                    enabled = hasActiveFile,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("trigger_completion_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = stringResource(R.string.action_complete),
-                        tint = if (hasActiveFile) Color.White else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 5. Format Code
-                IconButton(
-                    onClick = onFormatCode,
-                    enabled = hasActiveFile,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("format_code_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoFixHigh,
-                        contentDescription = stringResource(R.string.action_format),
-                        tint = if (hasActiveFile) Color.White else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Right: Two-row Column for Line (Ln) and Column (Col) + Zoom Badge
-            if (hasActiveFile) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    // Two-row vertical column: Row 1 = Ln, Row 2 = Col
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.testTag("cursor_line_col_column")
-                    ) {
-                        Text(
-                            text = "Ln $currentLine",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextHighContrast,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        )
-                        Text(
-                            text = "Col $currentColumn",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextMediumContrast,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp
-                            )
-                        )
-                    }
-
-                    // Pinch-Zoom Percentage Badge (tap to reset to 100%)
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (zoomPercent != 100) FlatBlueSurface else DarkGraySurfaceElevated)
-                            .border(
-                                width = 1.dp,
-                                color = if (zoomPercent != 100) FlatBlue.copy(alpha = 0.6f) else DarkGrayBorder,
-                                shape = RoundedCornerShape(4.dp)
-                            )
-                            .clickable(onClick = onResetZoom)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                            .testTag("zoom_reset_badge"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ZoomIn,
-                            contentDescription = "Zoom percentage",
-                            tint = if (zoomPercent != 100) FlatBlue else TextMediumContrast,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = "$zoomPercent%",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (zoomPercent != 100) TextHighContrast else TextMediumContrast,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                    }
-                }
-            }
         }
     }
 }

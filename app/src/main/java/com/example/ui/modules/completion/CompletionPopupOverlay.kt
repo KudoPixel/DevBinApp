@@ -1,5 +1,6 @@
 package com.example.ui.modules.completion
 
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +56,7 @@ import com.example.ui.theme.FlatPurple
 import com.example.ui.theme.TextHighContrast
 import com.example.ui.theme.TextMediumContrast
 
-val DEFAULT_MAX_COMPLETION_POPUP_HEIGHT = 148.dp
+val DEFAULT_MAX_COMPLETION_POPUP_HEIGHT = 224.dp
 
 /**
  * Isolated Code-Completion Suggestions Panel module.
@@ -77,9 +78,9 @@ fun CompletionPopupOverlay(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = DevBinDimensions.Gap)
             .heightIn(max = maxPopupHeight)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
             .background(DarkGraySurfaceElevated)
             .border(1.dp, FlatBlue.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
             .testTag("completion_suggestions_panel")
@@ -119,7 +120,7 @@ fun CompletionPopupOverlay(
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = TextMediumContrast,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             lineHeight = 12.sp
                         ),
                         maxLines = 1,
@@ -151,14 +152,11 @@ fun CompletionPopupOverlay(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
             ) {
-                itemsIndexed(candidates) { index, candidate ->
+                itemsIndexed(candidates) { _, candidate ->
                     CompletionCandidateRow(
                         candidate = candidate,
                         onClick = { onSelectCandidate(candidate) }
                     )
-                    if (index < candidates.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.6f))
-                    }
                 }
             }
         }
@@ -215,7 +213,7 @@ private fun SignatureHelpRow(help: JavaSignatureHelpEngine.Help, onDismiss: () -
                     .padding(horizontal = 5.dp, vertical = 3.dp).testTag("signature_previous"),
                 color = FlatBlue, fontSize = 15.sp
             )
-            Text("${selected + 1}/${overloads.size}", color = TextMediumContrast, fontSize = 10.sp)
+            Text("${selected + 1}/${overloads.size}", color = TextMediumContrast, fontSize = 11.sp)
             Text(
                 text = "›",
                 modifier = Modifier.clickable { selected = (selected + 1) % overloads.size }
@@ -261,7 +259,7 @@ private fun CompletionCandidateRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
             .testTag("completion_item_${candidate.label}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -283,8 +281,8 @@ private fun CompletionCandidateRow(
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = badgeColor,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
                     )
                 )
             }
@@ -297,8 +295,8 @@ private fun CompletionCandidateRow(
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = TextHighContrast,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
-                        lineHeight = 13.sp
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -307,8 +305,8 @@ private fun CompletionCandidateRow(
                     text = candidate.detailSignature,
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = TextMediumContrast,
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -328,8 +326,8 @@ private fun CompletionCandidateRow(
                 text = candidate.typeBadge,
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = badgeColor,
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp
                 )
             )
         }

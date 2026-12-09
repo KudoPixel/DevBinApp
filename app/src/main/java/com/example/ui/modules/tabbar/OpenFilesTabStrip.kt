@@ -1,5 +1,21 @@
 package com.example.ui.modules.tabbar
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -65,7 +81,7 @@ fun OpenFilesTabStrip(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
+                    .height(DevBinDimensions.Tab)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
@@ -75,23 +91,33 @@ fun OpenFilesTabStrip(
                 )
             }
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEach { tab ->
-                    key(tab.id) {
-                        val isSelected = tab.id == activeTabId
-                        FileTabChip(
-                            title = tab.title,
-                            extension = tab.extension,
-                            isModified = tab.isModified,
-                            isSelected = isSelected,
-                            onSelect = { onSelectTab(tab.id) },
-                            onClose = { onCloseTab(tab.id) }
-                        )
+            val listState = rememberLazyListState()
+            var menuOpen by remember { mutableStateOf(false) }
+            LaunchedEffect(activeTabId, tabs.size) {
+                val index = tabs.indexOfFirst { it.id == activeTabId }
+                if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    listState.scrollToItem(index)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(state = listState, modifier = Modifier.weight(1f)) {
+                    items(tabs, key = { it.id }) { tab ->
+                        FileTabChip(tab.title, tab.extension, tab.isModified, tab.id == activeTabId,
+                            { onSelectTab(tab.id) }, { onCloseTab(tab.id) })
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(DevBinDimensions.Touch)) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "Open files", modifier = Modifier.size(DevBinDimensions.Icon))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        tabs.forEach { tab ->
+                            DropdownMenuItem(text = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                onClick = { menuOpen = false; onSelectTab(tab.id) },
+                                trailingIcon = { IconButton(onClick = { onCloseTab(tab.id); menuOpen = false }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Close ${tab.title}")
+                                } })
+                        }
                     }
                 }
             }
@@ -130,15 +156,16 @@ private fun FileTabChip(
     ) {
         Row(
             modifier = Modifier
-                .height(44.dp)
-                .padding(start = 14.dp, end = 6.dp),
+                .height(DevBinDimensions.Tab)
+                .widthIn(min = 88.dp, max = 200.dp)
+                .padding(start = DevBinDimensions.Gap, end = DevBinDimensions.Small),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             // Flat colored badge for file type
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(DevBinDimensions.IconSmall)
                     .clip(RoundedCornerShape(4.dp))
                     .background(badgeColor.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -153,10 +180,13 @@ private fun FileTabChip(
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(DevBinDimensions.Small))
 
             Text(
                 text = title,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = if (isSelected) TextHighContrast else TextMediumContrast,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
@@ -173,12 +203,12 @@ private fun FileTabChip(
                 )
             }
 
+            if (isSelected) {
             Spacer(modifier = Modifier.width(4.dp))
 
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(32.dp)
+                    .size(DevBinDimensions.Tab)
                     .clip(RoundedCornerShape(4.dp))
                     .clickable(onClick = onClose)
                     .testTag("close_tab_$title"),
@@ -190,6 +220,7 @@ private fun FileTabChip(
                     tint = if (isSelected) TextHighContrast else TextMediumContrast,
                     modifier = Modifier.size(14.dp)
                 )
+            }
             }
         }
 

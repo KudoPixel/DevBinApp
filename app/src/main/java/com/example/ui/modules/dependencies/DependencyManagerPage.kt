@@ -1,5 +1,6 @@
 package com.example.ui.modules.dependencies
 
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -124,16 +125,16 @@ fun DependencyManagerPage(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
                         .background(FlatBlueSurface)
-                        .border(1.dp, FlatBlue.copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
+                        .border(1.dp, FlatBlue.copy(alpha = 0.65f), RoundedCornerShape(DevBinDimensions.PanelCorner)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Extension,
                         contentDescription = null,
                         tint = FlatBlue,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
@@ -189,7 +190,7 @@ fun DependencyManagerPage(
                             ) {
                                 Surface(
                                     color = DarkGraySurfaceElevated,
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(DevBinDimensions.PanelCorner),
                                     border = BorderStroke(1.dp, DarkGrayBorder),
                                     shadowElevation = 10.dp,
                                     modifier = Modifier
@@ -249,7 +250,7 @@ fun DependencyManagerPage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(DevBinDimensions.Icon)
                             .clip(CircleShape)
                             .background(MacBookCloseRed)
                             .border(1.dp, MacBookCloseBorder, CircleShape),
@@ -310,12 +311,12 @@ fun DependencyManagerPage(
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
                         .background(if (isSelected) surfaceColor else DarkGraySurface)
                         .border(
                             width = 1.dp,
                             color = if (isSelected) accentColor else DarkGrayBorder,
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(DevBinDimensions.PanelCorner)
                         )
                         .clickable { onSelectRepository(repo) }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -367,7 +368,7 @@ fun DependencyManagerPage(
                             imageVector = Icons.Outlined.Search,
                             contentDescription = null,
                             tint = FlatBlue,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(DevBinDimensions.IconSmall)
                         )
                     },
                     trailingIcon = {
@@ -396,7 +397,7 @@ fun DependencyManagerPage(
                         unfocusedTextColor = TextHighContrast,
                         cursorColor = FlatPurple
                     ),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(DevBinDimensions.PanelCorner),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -460,7 +461,7 @@ private val ActiveItemBorder = FlatGreen.copy(alpha = 0.85f)
 private val ActiveVersionBadgeBackground = FlatGreen.copy(alpha = 0.18f)
 private val ActiveVersionBadgeBorder = FlatGreen.copy(alpha = 0.70f)
 private val InactiveVersionBadgeBorder = FlatPurple.copy(alpha = 0.35f)
-private val ItemCornerShape = RoundedCornerShape(8.dp)
+private val ItemCornerShape = RoundedCornerShape(DevBinDimensions.PanelCorner)
 private val BadgeCornerShape = RoundedCornerShape(6.dp)
 
 @Composable

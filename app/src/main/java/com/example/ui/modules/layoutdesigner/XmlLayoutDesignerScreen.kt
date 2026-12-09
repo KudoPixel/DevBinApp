@@ -1,5 +1,6 @@
 package com.example.ui.modules.layoutdesigner
 
+import com.example.ui.theme.DevBinDimensions
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -558,7 +559,7 @@ private fun XmlDesignerTopBar(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back to Code Editor",
                         tint = TextHighContrast,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(DevBinDimensions.Icon)
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -590,9 +591,9 @@ private fun XmlDesignerTopBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
                         .background(DarkGrayDeepCanvas)
-                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(8.dp))
+                        .border(1.dp, DarkGrayBorder, RoundedCornerShape(DevBinDimensions.PanelCorner))
                         .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -622,7 +623,7 @@ private fun XmlDesignerTopBar(
                         imageVector = Icons.AutoMirrored.Outlined.Undo,
                         contentDescription = "Undo",
                         tint = if (canUndo) TextHighContrast else TextLowContrast,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                 }
 
@@ -635,7 +636,7 @@ private fun XmlDesignerTopBar(
                         imageVector = Icons.AutoMirrored.Outlined.Redo,
                         contentDescription = "Redo",
                         tint = if (canRedo) TextHighContrast else TextLowContrast,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                 }
 
@@ -900,12 +901,12 @@ private fun ComponentActionAndAttributesDialog(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
                                 .background(if (selectedNode.isContainer) FlatBlueSurface else FlatPurpleSurface)
                                 .border(
                                     1.dp,
                                     if (selectedNode.isContainer) FlatBlue else FlatPurple,
-                                    RoundedCornerShape(8.dp)
+                                    RoundedCornerShape(DevBinDimensions.PanelCorner)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -913,7 +914,7 @@ private fun ComponentActionAndAttributesDialog(
                                 imageVector = if (selectedNode.isContainer) Icons.Outlined.Layers else Icons.Outlined.Widgets,
                                 contentDescription = null,
                                 tint = if (selectedNode.isContainer) FlatBlueBright else FlatPurpleBright,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(DevBinDimensions.IconSmall)
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
@@ -981,7 +982,7 @@ private fun ComponentActionAndAttributesDialog(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "Close Menu",
                                 tint = TextHighContrast,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(DevBinDimensions.IconSmall)
                             )
                         }
                     }
@@ -1050,7 +1051,7 @@ private fun ComponentActionAndAttributesDialog(
                                         val isInside = placement.name.startsWith("INSIDE_")
                                         Surface(
                                             color = if (isInside) FlatGreenSurface else FlatBlueSurface,
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(DevBinDimensions.PanelCorner),
                                             border = BorderStroke(
                                                 1.dp,
                                                 if (isInside) FlatGreen.copy(alpha = 0.75f) else FlatBlue.copy(alpha = 0.75f)
@@ -1640,7 +1641,7 @@ private fun ComponentActionAndAttributesDialog(
                                     contentColor = Color.White
                                 ),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(DevBinDimensions.PanelCorner)
                             ) {
                                 Text("Set", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
@@ -1711,7 +1712,7 @@ private fun AddComponentPickerDialog(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back to Component Menu",
                                 tint = TextHighContrast,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(DevBinDimensions.IconSmall)
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1742,7 +1743,7 @@ private fun AddComponentPickerDialog(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Close Picker",
                             tint = TextHighContrast,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(DevBinDimensions.IconSmall)
                         )
                     }
                 }
@@ -1769,7 +1770,7 @@ private fun AddComponentPickerDialog(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
                                 tint = TextMediumContrast,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(DevBinDimensions.IconSmall)
                             )
                         },
                         singleLine = true,
@@ -1847,12 +1848,12 @@ private fun AddComponentPickerDialog(
                                         Box(
                                             modifier = Modifier
                                                 .size(34.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(RoundedCornerShape(DevBinDimensions.PanelCorner))
                                                 .background(if (spec.isContainer) FlatBlueSurface else FlatPurpleSurface)
                                                 .border(
                                                     1.dp,
                                                     if (spec.isContainer) FlatBlue.copy(alpha = 0.6f) else FlatPurple.copy(alpha = 0.6f),
-                                                    RoundedCornerShape(8.dp)
+                                                    RoundedCornerShape(DevBinDimensions.PanelCorner)
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -1860,7 +1861,7 @@ private fun AddComponentPickerDialog(
                                                 imageVector = if (spec.isContainer) Icons.Outlined.Layers else Icons.Outlined.Widgets,
                                                 contentDescription = null,
                                                 tint = if (spec.isContainer) FlatBlueBright else FlatPurpleBright,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(DevBinDimensions.IconSmall)
                                             )
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
@@ -1884,7 +1885,7 @@ private fun AddComponentPickerDialog(
                                                             color = FlatBlueBright
                                                         ),
                                                         modifier = Modifier
-                                                            .background(FlatBlueSurface, RoundedCornerShape(4.dp))
+                                                            .background(FlatBlueSurface, RoundedCornerShape(DevBinDimensions.Corner))
                                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                                     )
                                                 }
@@ -1982,7 +1983,7 @@ private fun RightSlidingHierarchyDrawer(
                         imageVector = Icons.Outlined.AccountTree,
                         contentDescription = null,
                         tint = FlatPurpleBright,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
@@ -2011,7 +2012,7 @@ private fun RightSlidingHierarchyDrawer(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close Component Tree Drawer",
                         tint = TextHighContrast,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                 }
             }
@@ -2028,7 +2029,7 @@ private fun RightSlidingHierarchyDrawer(
                     val isRoot = depth == 0
                     Surface(
                         color = if (isSelected) FlatPurpleSurface else DarkGraySurfaceElevated,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(DevBinDimensions.PanelCorner),
                         border = BorderStroke(
                             width = 1.dp,
                             color = if (isSelected) FlatPurple else DarkGrayBorder

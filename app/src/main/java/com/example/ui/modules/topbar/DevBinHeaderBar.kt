@@ -1,5 +1,8 @@
 package com.example.ui.modules.topbar
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,6 +71,7 @@ fun DevBinHeaderBar(
     onOpenXmlLayoutDesigner: () -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onSelectProject: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isProjectOpen = hasActiveProject && projectName.isNotEmpty()
@@ -81,11 +85,13 @@ fun DevBinHeaderBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .heightIn(min = DevBinDimensions.Toolbar)
+                .padding(start = DevBinDimensions.Gap, end = DevBinDimensions.Small),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f).clickable(onClick = onSelectProject),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!isProjectOpen) {
@@ -111,43 +117,31 @@ fun DevBinHeaderBar(
                         )
                     )
                 } else {
-                    Column(
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextMediumContrast,
-                                fontWeight = FontWeight.Medium
-                            )
-                        )
-                        Text(
-                            text = projectName,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = TextHighContrast
-                            )
-                        )
-                    }
+                    Text(
+                        text = projectName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = TextHighContrast),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 if (showXmlLayoutDesignerButton) {
                     IconButton(
                         onClick = onOpenXmlLayoutDesigner,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(DevBinDimensions.Touch)
                             .testTag("open_xml_layout_designer_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DesignServices,
                             contentDescription = "Visual XML Layout Designer",
                             tint = FlatPurpleBright,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(DevBinDimensions.Icon)
                         )
                     }
                 }
@@ -156,14 +150,14 @@ fun DevBinHeaderBar(
                     onClick = onRunBuild,
                     enabled = !isBuilding,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(DevBinDimensions.Touch)
                         .testTag("run_build_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = stringResource(R.string.action_build_apk),
                         tint = if (hasActiveProject) FlatGreen else Color.White.copy(alpha = 0.75f),
-                        modifier = Modifier.size(25.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconLarge)
                     )
                 }
 
@@ -171,14 +165,14 @@ fun DevBinHeaderBar(
                     IconButton(
                         onClick = { isMoreMenuExpanded = true },
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(DevBinDimensions.Touch)
                             .testTag("header_more_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
                             contentDescription = "More Options",
                             tint = TextHighContrast,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(DevBinDimensions.Icon)
                         )
                     }
 

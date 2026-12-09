@@ -1,5 +1,6 @@
 package com.example.ui.modules.terminal
 
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -244,7 +245,7 @@ fun CompileTerminalLogPage(
                     imageVector = Icons.Outlined.Description,
                     contentDescription = null,
                     tint = FlatPurple,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(DevBinDimensions.Icon)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Row(
@@ -291,7 +292,7 @@ fun CompileTerminalLogPage(
                         imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = "Copy Build Log",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(DevBinDimensions.IconSmall)
                     )
                 }
 
@@ -306,7 +307,7 @@ fun CompileTerminalLogPage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(DevBinDimensions.Icon)
                             .clip(CircleShape)
                             .background(MacBookCloseRed)
                             .border(1.dp, MacBookCloseBorder, CircleShape),

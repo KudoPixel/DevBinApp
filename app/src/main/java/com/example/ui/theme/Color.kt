@@ -14,7 +14,7 @@ val DarkGrayGutter = Color(0xFF16181D)
 // Neutral Typography Hierarchy on Dark Gray
 val TextHighContrast = Color(0xFFECEFF4)
 val TextMediumContrast = Color(0xFF9AA1AE)
-val TextLowContrast = Color(0xFF5E6572)
+val TextLowContrast = Color(0xFF818A99)
 
 // Three Flat, Saturated Core Accents: Purple, Blue, Green
 val FlatPurple = Color(0xFF8B5CF6)

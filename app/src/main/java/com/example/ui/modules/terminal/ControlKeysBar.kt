@@ -1,5 +1,6 @@
 package com.example.ui.modules.terminal
 
+import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,15 +65,15 @@ fun ControlKeysBar(
                 val isActive = (key == "Ctrl" && ctrlActive) || (key == "Alt" && altActive)
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 30.dp, minHeight = 30.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 42.dp)
+                        .clip(RoundedCornerShape(DevBinDimensions.Corner))
                         .background(
                             if (isActive) FlatPurple else DarkGraySurfaceElevated
                         )
                         .border(
                             1.dp,
                             if (isActive) FlatPurpleBright else DarkGrayBorder,
-                            RoundedCornerShape(5.dp)
+                            RoundedCornerShape(DevBinDimensions.Corner)
                         )
                         .clickable {
                             if (key == "Ctrl") {

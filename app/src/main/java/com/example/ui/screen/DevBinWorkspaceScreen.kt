@@ -1,5 +1,23 @@
 package com.example.ui.screen
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.mutableFloatStateOf
+import com.example.ui.theme.DevBinDimensions
+import com.example.ui.theme.DarkGrayBorder
+import com.example.ui.state.DevBinWorkspaceUiState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -49,6 +67,8 @@ fun DevBinWorkspaceScreen(
 ) {
     val state by ideViewModel.uiState.collectAsStateWithLifecycle()
     var isHeaderBarVisible by remember { mutableStateOf(true) }
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var focusMode by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -178,144 +198,189 @@ fun DevBinWorkspaceScreen(
                     val isXmlLayoutActive = remember(state.activeTabId, state.activeCodeContent) {
                         XmlLayoutParserSerializer.isXmlLayoutFile(state.activeTabId, state.activeCodeContent)
                     }
-                    Column(
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        // 1. Minimal Standard Top Header Bar with Play Button and Settings Icon
-                        // Rendered without multi-frame height animation to prevent 30-frame layout thrashing on the weighted editor canvas during scroll
-                        if (isHeaderBarVisible || state.activeTabId.isEmpty()) {
-                            DevBinHeaderBar(
-                                projectName = state.currentProjectName,
-                                hasActiveProject = state.hasActiveProject,
-                                isBuilding = state.isBuilding,
-                                onRunBuild = ideViewModel::runProjectBuild,
-                                showXmlLayoutDesignerButton = isXmlLayoutActive,
-                                onOpenXmlLayoutDesigner = ideViewModel::openXmlLayoutDesignerScreen,
-                                onOpenTerminal = ideViewModel::openTerminalScreen,
-                                onOpenSettings = ideViewModel::openSettingsScreen
-                            )
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val density = LocalDensity.current
+                        val wide = maxWidth >= DevBinDimensions.MediumWidth && maxHeight >= 320.dp && !keyboardVisible
+                        val side = wide && state.isFileManagerOpen && state.activeSheetPage != 1
+                        val bottom = wide && state.isFileManagerOpen && state.activeSheetPage == 1
+                        val sideMax = (maxWidth - 328.dp).value.coerceAtLeast(220f)
+                        var sideWidth by remember { mutableFloatStateOf(280f) }
+                        var bottomHeight by remember { mutableFloatStateOf(220f) }
+                        val bottomMax = (maxHeight - 188.dp).value.coerceAtLeast(100f)
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                ) {
+                                    // 1. Minimal Standard Top Header Bar with Play Button and Settings Icon
+                                    // Rendered without multi-frame height animation to prevent 30-frame layout thrashing on the weighted editor canvas during scroll
+                                    if ((isHeaderBarVisible && !keyboardVisible && !focusMode) || state.activeTabId.isEmpty()) {
+                                        DevBinHeaderBar(
+                                            projectName = state.currentProjectName,
+                                            hasActiveProject = state.hasActiveProject,
+                                            isBuilding = state.isBuilding,
+                                            onRunBuild = ideViewModel::runProjectBuild,
+                                            showXmlLayoutDesignerButton = isXmlLayoutActive,
+                                            onOpenXmlLayoutDesigner = ideViewModel::openXmlLayoutDesignerScreen,
+                                            onOpenTerminal = ideViewModel::openTerminalScreen,
+                                            onOpenSettings = ideViewModel::openSettingsScreen,
+                                            onSelectProject = ideViewModel::openProjectBrowser
+                                        )
+                                    }
+
+                                    // 2. Open Files Horizontal Tab Strip at Top of Main Screen
+                                    OpenFilesTabStrip(
+                                        tabs = state.openTabs,
+                                        activeTabId = state.activeTabId,
+                                        onSelectTab = ideViewModel::selectTab,
+                                        onCloseTab = ideViewModel::closeTab
+                                    )
+
+                                    // 3. Main Java Code Editor with Syntax Highlighting, Pinch-to-Zoom, Completion & Unified Bottom Bar
+                                    JavaEditorCanvas(
+                                        activeTabId = state.activeTabId,
+                                        activeFilePath = state.activeTabId,
+                                        codeContent = state.activeCodeContent,
+                                        cursorIndex = state.activeCursorIndex,
+                                        zoomScale = state.editorZoomScale,
+                                        zoomPercent = state.editorZoomPercent,
+                                        canUndo = state.canUndo,
+                                        canRedo = state.canRedo,
+                                        analysisSnapshot = state.analysisSnapshot,
+                                        scopeBreadcrumb = state.scopeBreadcrumb,
+                                        completionPrefix = state.completionPrefix,
+                                        completionCandidates = state.completionCandidates,
+                                        signatureHelp = state.signatureHelp,
+                                        statusBannerMessage = state.statusBannerMessage,
+                                        onCodeAndCursorChange = ideViewModel::onCodeAndCursorEdited,
+                                        onPinchZoom = ideViewModel::onPinchZoom,
+                                        onResetZoom = ideViewModel::resetEditorZoom,
+                                        onUndo = ideViewModel::undo,
+                                        onRedo = ideViewModel::redo,
+                                        onFormatCode = ideViewModel::formatActiveJavaSource,
+                                        onInsertSnippetOrSymbol = ideViewModel::insertSymbolOrSnippet,
+                                        onAcceptCompletion = ideViewModel::acceptCompletionCandidate,
+                                        onDismissCompletion = ideViewModel::dismissCompletion,
+                                        onTriggerCompletion = ideViewModel::triggerCodeCompletion,
+                                        onOpenFileManager = { ideViewModel.setFileManagerOpen(open = true, page = 0) },
+                                        onSaveActiveFile = ideViewModel::saveActiveFile,
+                                        onSaveAllFiles = ideViewModel::saveAllOpenFiles,
+                                        onHeaderBarVisibilityChange = { visible -> isHeaderBarVisible = visible },
+                                        focusMode = focusMode,
+                                        onToggleFocusMode = { focusMode = !focusMode; isHeaderBarVisible = true },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (side) {
+                                    Box(Modifier.width(8.dp).fillMaxHeight().background(DarkGrayBorder)
+                                        .pointerInput(sideMax, density) {
+                                            detectHorizontalDragGestures { change, delta ->
+                                                change.consume()
+                                                sideWidth = (sideWidth - with(density) { delta.toDp().value }).coerceIn(220f, sideMax)
+                                            }
+                                        })
+                                    WorkspaceToolPanel(state, ideViewModel,
+                                        Modifier.width(sideWidth.coerceIn(220f, sideMax).dp).fillMaxHeight(), true)
+                                }
+                            }
+                            if (bottom) {
+                                Box(Modifier.fillMaxWidth().height(8.dp).background(DarkGrayBorder)
+                                    .pointerInput(bottomMax, density) {
+                                        detectVerticalDragGestures { change, delta ->
+                                            change.consume()
+                                            bottomHeight = (bottomHeight - with(density) { delta.toDp().value }).coerceIn(100f, bottomMax)
+                                        }
+                                    })
+                                WorkspaceToolPanel(state, ideViewModel,
+                                    Modifier.fillMaxWidth().height(bottomHeight.coerceIn(100f, bottomMax).dp), true)
+                            }
                         }
-
-                        // 2. Open Files Horizontal Tab Strip at Top of Main Screen
-                        OpenFilesTabStrip(
-                            tabs = state.openTabs,
-                            activeTabId = state.activeTabId,
-                            onSelectTab = ideViewModel::selectTab,
-                            onCloseTab = ideViewModel::closeTab
-                        )
-
-                        // 3. Main Java Code Editor with Syntax Highlighting, Pinch-to-Zoom, Completion & Unified Bottom Bar
-                        JavaEditorCanvas(
-                            activeTabId = state.activeTabId,
-                            activeFilePath = state.activeTabId,
-                            codeContent = state.activeCodeContent,
-                            cursorIndex = state.activeCursorIndex,
-                            zoomScale = state.editorZoomScale,
-                            zoomPercent = state.editorZoomPercent,
-                            canUndo = state.canUndo,
-                            canRedo = state.canRedo,
-                            analysisSnapshot = state.analysisSnapshot,
-                            scopeBreadcrumb = state.scopeBreadcrumb,
-                            completionPrefix = state.completionPrefix,
-                            completionCandidates = state.completionCandidates,
-                            signatureHelp = state.signatureHelp,
-                            statusBannerMessage = state.statusBannerMessage,
-                            onCodeAndCursorChange = ideViewModel::onCodeAndCursorEdited,
-                            onPinchZoom = ideViewModel::onPinchZoom,
-                            onResetZoom = ideViewModel::resetEditorZoom,
-                            onUndo = ideViewModel::undo,
-                            onRedo = ideViewModel::redo,
-                            onFormatCode = ideViewModel::formatActiveJavaSource,
-                            onInsertSnippetOrSymbol = ideViewModel::insertSymbolOrSnippet,
-                            onAcceptCompletion = ideViewModel::acceptCompletionCandidate,
-                            onDismissCompletion = ideViewModel::dismissCompletion,
-                            onTriggerCompletion = ideViewModel::triggerCodeCompletion,
-                            onOpenFileManager = { ideViewModel.setFileManagerOpen(open = true, page = 0) },
-                            onSaveActiveFile = ideViewModel::saveActiveFile,
-                            onSaveAllFiles = ideViewModel::saveAllOpenFiles,
-                            onHeaderBarVisibilityChange = { visible -> isHeaderBarVisible = visible },
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (!wide && state.isFileManagerOpen) WorkspaceToolPanel(state, ideViewModel, Modifier.fillMaxSize(), false)
                     }
 
-                    // 4. Bottom-Up Sheet with Swipe Left/Right (Page 0: Files, Page 1: Terminal, Page 2: Dependencies)
-                    if (state.isFileManagerOpen) {
-                        val onInstallOpenJdk25Callback = remember(ideViewModel) { { ideViewModel.installOpenJdk25Toolchain() } }
-                        val onInstallGradleCallback = remember(ideViewModel) { { ideViewModel.installGradleToolchain() } }
-                        val onInstallAndroidSdkCallback = remember(ideViewModel) { { ideViewModel.installAndroidSdkAndAapt2() } }
-                        val onRunSmokeTestCallback = remember(ideViewModel) { { ideViewModel.runApkSmokeTest() } }
-                        val onDismissSheetCallback = remember(ideViewModel) { { ideViewModel.setFileManagerOpen(false) } }
-
-                        BottomFileManagerSheet(
-                            initialPage = state.activeSheetPage,
-                            hasActiveProject = state.hasActiveProject,
-                            projectName = state.currentProjectName,
-                            packageName = state.currentPackageName,
-                            currentDirectoryPath = state.currentDirectoryPath,
-                            directoryNodes = state.directoryNodes,
-                            activeFilePath = state.activeTabId,
-                            searchQuery = state.fileSearchQuery,
-                            terminalLogs = state.terminalLogs,
-                            terminalTranscript = state.terminalTranscript,
-                            builtApkRelativePath = state.builtApkRelativePath,
-                            selectedApkForInstall = state.selectedApkForInstall,
-                            selectedRepository = state.selectedRepository,
-                            availableDependencies = state.availableDependencies,
-                            enabledDependencyKeys = state.enabledDependencyKeys,
-                            dependencySearchQuery = state.dependencySearchQuery,
-                            isQueryingRemoteDependencies = state.isQueryingRemoteDependencies,
-                            onPageChanged = ideViewModel::onSheetPageChanged,
-                            onSearchQueryChange = ideViewModel::updateFileSearchQuery,
-                            onEnterDirectory = ideViewModel::enterDirectory,
-                            onNavigateUpDirectory = ideViewModel::navigateUpDirectory,
-                            onSelectFile = ideViewModel::openFileInTab,
-                            onInstallApk = ideViewModel::promptInstallApk,
-                            onLaunchSystemInstaller = ideViewModel::launchSystemInstaller,
-                            onDismissApkDialog = ideViewModel::dismissApkInstallDialog,
-                            onOpenApkFolder = ideViewModel::openApkOutputFolder,
-                            onSelectRepository = ideViewModel::selectMavenRepository,
-                            onDependencySearchQueryChange = ideViewModel::updateDependencySearchQuery,
-                            onToggleDependency = ideViewModel::toggleDependency,
-                            onOpenBuildGradleFile = ideViewModel::openBuildGradleInEditor,
-                            onCreateProject = ideViewModel::createProjectFromTemplate,
-                            onCloseProject = ideViewModel::closeActiveProject,
-                            onCreateJavaFile = ideViewModel::createNewJavaFile,
-                            onDeleteFile = ideViewModel::deleteFile,
-                            onRunCommand = ideViewModel::runInteractiveShellCommand,
-                            isOpenJdk25Installed = state.isOpenJdk25Installed,
-                            isOpenJdk25Installing = state.isOpenJdk25Installing,
-                            onInstallOpenJdk25 = onInstallOpenJdk25Callback,
-                            onValidateOpenJdk25 = ideViewModel::runOpenJdk25ValidationSuite,
-                            isGradleInstalled = state.isGradleInstalled,
-                            isGradleInstalling = state.isGradleInstalling,
-                            onInstallGradle = onInstallGradleCallback,
-                            onValidateGradle = ideViewModel::runGradleValidationSuite,
-                            isAndroidSdkInstalled = state.isAndroidSdkInstalled,
-                            isAndroidSdkInstalling = state.isAndroidSdkInstalling,
-                            isAapt2Installed = state.isAapt2Installed,
-                            isAapt2Installing = state.isAapt2Installing,
-                            isSmokeTestRunning = state.isSmokeTestRunning,
-                            onInstallAndroidSdk = onInstallAndroidSdkCallback,
-                            onRunSmokeTest = onRunSmokeTestCallback,
-                            isOpenProjectBrowserActive = state.isOpenProjectBrowserActive,
-                            workspaceItems = state.workspaceItems,
-                            selectedWorkspaceId = state.selectedWorkspaceId,
-                            selectedWorkspaceName = state.selectedWorkspaceName,
-                            workspaceRelativePath = state.workspaceRelativePath,
-                            workspaceDirectoryNodes = state.workspaceDirectoryNodes,
-                            onOpenProjectBrowser = ideViewModel::openProjectBrowser,
-                            onCloseProjectBrowser = ideViewModel::closeProjectBrowser,
-                            onSelectWorkspace = ideViewModel::selectWorkspaceInBrowser,
-                            onEnterWorkspaceDirectory = ideViewModel::enterWorkspaceDirectory,
-                            onNavigateUpWorkspaceDirectory = ideViewModel::navigateUpWorkspaceDirectory,
-                            onAddSafWorkspace = ideViewModel::addSafWorkspaceUri,
-                            onConfirmOpenWorkspaceDirectory = ideViewModel::confirmOpenCurrentWorkspaceDirectory,
-                            onDismiss = onDismissSheetCallback
-                        )
-                    }
                 }
             }
         }
     }
 }
 
+
+@Composable
+private fun WorkspaceToolPanel(state: DevBinWorkspaceUiState, ideViewModel: DevBinIdeViewModel,
+    modifier: Modifier, docked: Boolean) {
+    val onInstallOpenJdk25Callback = remember(ideViewModel) { { ideViewModel.installOpenJdk25Toolchain() } }
+    val onInstallGradleCallback = remember(ideViewModel) { { ideViewModel.installGradleToolchain() } }
+    val onInstallAndroidSdkCallback = remember(ideViewModel) { { ideViewModel.installAndroidSdkAndAapt2() } }
+    val onRunSmokeTestCallback = remember(ideViewModel) { { ideViewModel.runApkSmokeTest() } }
+    val onDismissSheetCallback = remember(ideViewModel) { { ideViewModel.setFileManagerOpen(false) } }
+
+    BottomFileManagerSheet(
+        modifier = modifier,
+        docked = docked,
+        initialPage = state.activeSheetPage,
+        hasActiveProject = state.hasActiveProject,
+        projectName = state.currentProjectName,
+        packageName = state.currentPackageName,
+        currentDirectoryPath = state.currentDirectoryPath,
+        directoryNodes = state.directoryNodes,
+        activeFilePath = state.activeTabId,
+        searchQuery = state.fileSearchQuery,
+        terminalLogs = state.terminalLogs,
+        terminalTranscript = state.terminalTranscript,
+        builtApkRelativePath = state.builtApkRelativePath,
+        selectedApkForInstall = state.selectedApkForInstall,
+        selectedRepository = state.selectedRepository,
+        availableDependencies = state.availableDependencies,
+        enabledDependencyKeys = state.enabledDependencyKeys,
+        dependencySearchQuery = state.dependencySearchQuery,
+        isQueryingRemoteDependencies = state.isQueryingRemoteDependencies,
+        onPageChanged = ideViewModel::onSheetPageChanged,
+        onSearchQueryChange = ideViewModel::updateFileSearchQuery,
+        onEnterDirectory = ideViewModel::enterDirectory,
+        onNavigateUpDirectory = ideViewModel::navigateUpDirectory,
+        onSelectFile = ideViewModel::openFileInTab,
+        onInstallApk = ideViewModel::promptInstallApk,
+        onLaunchSystemInstaller = ideViewModel::launchSystemInstaller,
+        onDismissApkDialog = ideViewModel::dismissApkInstallDialog,
+        onOpenApkFolder = ideViewModel::openApkOutputFolder,
+        onSelectRepository = ideViewModel::selectMavenRepository,
+        onDependencySearchQueryChange = ideViewModel::updateDependencySearchQuery,
+        onToggleDependency = ideViewModel::toggleDependency,
+        onOpenBuildGradleFile = ideViewModel::openBuildGradleInEditor,
+        onCreateProject = ideViewModel::createProjectFromTemplate,
+        onCloseProject = ideViewModel::closeActiveProject,
+        onCreateJavaFile = ideViewModel::createNewJavaFile,
+        onDeleteFile = ideViewModel::deleteFile,
+        onRunCommand = ideViewModel::runInteractiveShellCommand,
+        isOpenJdk25Installed = state.isOpenJdk25Installed,
+        isOpenJdk25Installing = state.isOpenJdk25Installing,
+        onInstallOpenJdk25 = onInstallOpenJdk25Callback,
+        onValidateOpenJdk25 = ideViewModel::runOpenJdk25ValidationSuite,
+        isGradleInstalled = state.isGradleInstalled,
+        isGradleInstalling = state.isGradleInstalling,
+        onInstallGradle = onInstallGradleCallback,
+        onValidateGradle = ideViewModel::runGradleValidationSuite,
+        isAndroidSdkInstalled = state.isAndroidSdkInstalled,
+        isAndroidSdkInstalling = state.isAndroidSdkInstalling,
+        isAapt2Installed = state.isAapt2Installed,
+        isAapt2Installing = state.isAapt2Installing,
+        isSmokeTestRunning = state.isSmokeTestRunning,
+        onInstallAndroidSdk = onInstallAndroidSdkCallback,
+        onRunSmokeTest = onRunSmokeTestCallback,
+        isOpenProjectBrowserActive = state.isOpenProjectBrowserActive,
+        workspaceItems = state.workspaceItems,
+        selectedWorkspaceId = state.selectedWorkspaceId,
+        selectedWorkspaceName = state.selectedWorkspaceName,
+        workspaceRelativePath = state.workspaceRelativePath,
+        workspaceDirectoryNodes = state.workspaceDirectoryNodes,
+        onOpenProjectBrowser = ideViewModel::openProjectBrowser,
+        onCloseProjectBrowser = ideViewModel::closeProjectBrowser,
+        onSelectWorkspace = ideViewModel::selectWorkspaceInBrowser,
+        onEnterWorkspaceDirectory = ideViewModel::enterWorkspaceDirectory,
+        onNavigateUpWorkspaceDirectory = ideViewModel::navigateUpWorkspaceDirectory,
+        onAddSafWorkspace = ideViewModel::addSafWorkspaceUri,
+        onConfirmOpenWorkspaceDirectory = ideViewModel::confirmOpenCurrentWorkspaceDirectory,
+        onDismiss = onDismissSheetCallback
+    )
+}

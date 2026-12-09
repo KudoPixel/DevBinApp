@@ -1,5 +1,6 @@
 package com.example.ui.state
 
+import kotlinx.coroutines.ensureActive
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -57,70 +58,6 @@ enum class DevBinActiveScreen {
 }
 
 /**
- * Immutable UI state for the DevBin IDE workspace.
- */
-data class DevBinWorkspaceUiState(
-    val hasActiveProject: Boolean = false,
-    val currentProjectName: String = "",
-    val currentPackageName: String = "",
-    val currentDirectoryPath: String = "",
-    val openTabs: List<TabBufferItem> = emptyList(),
-    val activeTabId: String = "",
-    val activeFileName: String = "",
-    val activeCodeContent: String = "",
-    val activeCursorIndex: Int = 0,
-    val editorZoomScale: Float = ZoomScaleController.DEFAULT_SCALE,
-    val editorZoomPercent: Int = 100,
-    val canUndo: Boolean = false,
-    val canRedo: Boolean = false,
-    val analysisSnapshot: AnalysisSnapshot = AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0),
-    val scopeBreadcrumb: String = "",
-    val completionPrefix: String = "",
-    val completionCandidates: List<CompletionCandidate> = emptyList(),
-    val signatureHelp: JavaSignatureHelpEngine.Help? = null,
-    val directoryNodes: List<VfsNode> = emptyList(),
-    val fileSearchQuery: String = "",
-    val isFileManagerOpen: Boolean = false,
-    val activeSheetPage: Int = 0,
-    val isBuilding: Boolean = false,
-    val terminalLogs: List<TerminalLogEntry> = emptyList(),
-    val terminalTranscript: String = "",
-    val builtApkRelativePath: String = "",
-    val selectedApkForInstall: InstalledApkInfo? = null,
-    val selectedRepository: MavenRepositorySource = MavenRepositorySource.GOOGLE_MAVEN,
-    val availableDependencies: List<DependencyArtifactItem> = emptyList(),
-    val enabledDependencyKeys: Set<String> = emptySet(),
-    val dependencySearchQuery: String = "",
-    val isQueryingRemoteDependencies: Boolean = false,
-    val activeEngineKind: EngineKind = EngineKind.OPENJDK_25_NATIVE,
-    val statusBannerMessage: String? = null,
-    val isOpenJdk25Installed: Boolean = false,
-    val isOpenJdk25Installing: Boolean = false,
-    val isGradleInstalled: Boolean = false,
-    val isGradleInstalling: Boolean = false,
-    val gradleStatusText: String = "",
-    val isAndroidSdkInstalled: Boolean = false,
-    val isAndroidSdkInstalling: Boolean = false,
-    val isAapt2Installed: Boolean = false,
-    val isAapt2Installing: Boolean = false,
-    val isZshInstalled: Boolean = false,
-    val isZshInstalling: Boolean = false,
-    val isCurlInstalled: Boolean = false,
-    val isCurlInstalling: Boolean = false,
-    val isGitInstalled: Boolean = false,
-    val isGitInstalling: Boolean = false,
-    val isSmokeTestRunning: Boolean = false,
-    val activeScreen: DevBinActiveScreen = DevBinActiveScreen.WORKSPACE,
-    val toolchainSettings: ToolchainSettingsManager.ToolchainSettings = ToolchainSettingsManager.ToolchainSettings.defaults(),
-    val isOpenProjectBrowserActive: Boolean = false,
-    val workspaceItems: List<PrivateProjectStorageModule.WorkspaceItem> = emptyList(),
-    val selectedWorkspaceId: String = "",
-    val selectedWorkspaceName: String = "",
-    val workspaceRelativePath: String = "",
-    val workspaceDirectoryNodes: List<VfsNode> = emptyList()
-)
-
-/**
  * Coordinator ViewModel that connects isolated Java modules (Private Storage, Template Generator,
  * Gradle Build Toolchain, APK Installer, Maven Dependency Manager, Lexer, Analyzer, Formatter,
  * Completion, Zoom) to Compose UI state.
@@ -162,6 +99,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private var isQueryingRemoteDeps: Boolean = false
     private var remoteQueryJob: Job? = null
     private var completionAnalysisJob: Job? = null
+    private val editorAnalysisCache = EditorAnalysisCache()
 
     private var transientBanner: String? = null
     private var isOpenJdk25Installing: Boolean = false
@@ -2037,8 +1975,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         val openTabsSnapshot = tabManager.tabsSnapshot
 
-        // 1. Immediately update UI text and cursor on the main thread with zero disk I/O
-        _uiState.value = _uiState.value.copy(
+        // Preserve only still-valid suggestions during a single identifier insertion.
+        val previous = _uiState.value
+        val continuedPrefix = EditorAnalysisCache.continuedPrefix(previous, tabId, content, cursor, computeCompletions && isJavaTab)
+        _uiState.value = previous.copy(
             openTabs = openTabsSnapshot,
             activeTabId = tabManager.activeTabId,
             activeFileName = active.title,
@@ -2047,9 +1987,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             canUndo = tabManager.canUndoActive(),
             canRedo = tabManager.canRedoActive(),
             statusBannerMessage = transientBanner,
-            completionPrefix = "",
-            completionCandidates = emptyList(),
-            signatureHelp = if (isJavaTab && _uiState.value.activeTabId == tabId) _uiState.value.signatureHelp else null
+            completionPrefix = continuedPrefix.orEmpty(),
+            completionCandidates = if (continuedPrefix == null) emptyList() else previous.completionCandidates.filter { it.label.startsWith(continuedPrefix, ignoreCase = true) },
+            signatureHelp = if (isJavaTab && previous.activeTabId == tabId) previous.signatureHelp else null
         )
 
         // 2. Compute AST analysis and dynamic code completion off the main thread
@@ -2063,12 +2003,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            if (isJavaTab) {
+            ensureActive()
+            val snapshot = if (isJavaTab) editorAnalysisCache.analyze(projectRoot, tabId, content, codeAnalyzer) {
+                ensureActive()
                 completionEngine.librarySymbolIndexer.updateInMemorySource(tabId, content)
             }
-
-            val snapshot = if (isJavaTab) codeAnalyzer.analyze(content)
                 else AnalysisSnapshot("", "", emptyList(), emptyList(), countLinesUpTo(content, content.length), 0, 0)
+            ensureActive()
             val cursorLine = countLinesUpTo(content, cursor)
             val breadcrumb = if (isJavaTab) codeAnalyzer.resolveActiveScopeBreadcrumb(snapshot, cursorLine) else ""
 

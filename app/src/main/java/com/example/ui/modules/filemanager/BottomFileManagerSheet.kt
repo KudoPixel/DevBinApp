@@ -1,5 +1,6 @@
 package com.example.ui.modules.filemanager
 
+import com.example.ui.theme.DevBinDimensions
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -213,7 +214,9 @@ fun BottomFileManagerSheet(
     onNavigateUpWorkspaceDirectory: () -> Unit = {},
     onAddSafWorkspace: (Uri) -> Unit = {},
     onConfirmOpenWorkspaceDirectory: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    docked: Boolean = false
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, 2),
@@ -255,7 +258,7 @@ fun BottomFileManagerSheet(
     // Available height of the app workspace layer in pixels
     var availableHeightPx by remember { mutableFloatStateOf(0f) }
     // User-selected height fraction (defaults to 80% of available height)
-    var userHeightFraction by remember { mutableFloatStateOf(0.8f) }
+    var userHeightFraction by remember { mutableFloatStateOf(when (initialPage) { 1 -> 0.42f; 2 -> 0.72f; else -> 0.62f }) }
     // Whether the sheet is currently magnetically snapped to the 100% ceiling
     var isSnappedToTop by remember { mutableStateOf(false) }
     // Downward pull accumulator while magnetically attached to ceiling
@@ -287,7 +290,7 @@ fun BottomFileManagerSheet(
     val effectiveHeightFraction = (userHeightFraction + (1f - userHeightFraction) * magneticProgress.value)
         .coerceIn(0.10f, 1.0f)
     val topCornerRadius = (16f * (1f - magneticProgress.value)).coerceIn(0f, 16f).dp
-    val sheetShape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
+    val sheetShape = if (docked) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
 
     var showCreateFileDialog by remember { mutableStateOf(false) }
     var showCreateProjectDialog by remember { mutableStateOf(false) }
@@ -310,7 +313,7 @@ fun BottomFileManagerSheet(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .imePadding()
             .navigationBarsPadding()
@@ -320,11 +323,11 @@ fun BottomFileManagerSheet(
                 }
             }
     ) {
-        // Scrim backdrop behind the bottom sheet
-        Box(
+        // A docked panel does not obscure or intercept the editor.
+        if (!docked) Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(DarkGrayBackground.copy(alpha = 0.72f))
+                .background(DarkGrayBackground.copy(alpha = 0.40f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -337,11 +340,11 @@ fun BottomFileManagerSheet(
             color = DarkGraySurface,
             contentColor = TextHighContrast,
             shape = sheetShape,
-            shadowElevation = 12.dp,
+            shadowElevation = if (docked) 0.dp else 8.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(effectiveHeightFraction)
+                .fillMaxHeight(if (docked) 1f else effectiveHeightFraction)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -358,7 +361,8 @@ fun BottomFileManagerSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(availableHeightPx) {
+                        .pointerInput(availableHeightPx, docked) {
+                            if (docked) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragStart = {
                                     magneticPullDownPx = 0f
@@ -410,8 +414,12 @@ fun BottomFileManagerSheet(
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Drag Handle Pill
-                    Box(
+                    // Drag handle for overlays, explicit close for docked panels.
+                    if (docked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(DevBinDimensions.Touch)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close panel")
+                        }
+                    } else Box(
                         modifier = Modifier
                             .padding(top = 10.dp, bottom = 6.dp)
                             .width(38.dp)
@@ -448,7 +456,7 @@ fun BottomFileManagerSheet(
 
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 2,
+                    beyondViewportPageCount = 0,
                     key = { pageIndex -> pageIndex },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1163,7 +1171,7 @@ private fun ApkInstallDialog(
     )
 }
 
-private val FILE_MANAGER_ITEM_ROW_HEIGHT = 42.dp
+private val FILE_MANAGER_ITEM_ROW_HEIGHT = DevBinDimensions.Row
 private val MacBookCloseRed = Color(0xFFFF5F56)
 private val MacBookCloseBorder = Color(0xFFE0443E)
 private val MacBookCloseGlyph = Color(0xFF3B0503)
@@ -1646,7 +1654,7 @@ private fun FolderNavigatorPage(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.6f))
+                        // Flat list rows use spacing and selection instead of per-row rules.
                     }
                 }
 
@@ -2016,7 +2024,7 @@ private fun OpenProjectWorkspaceBrowserPage(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.6f))
+                // Flat list rows use spacing and selection instead of per-row rules.
             }
 
             if (!isInsideWorkspace) {
@@ -2087,7 +2095,7 @@ private fun OpenProjectWorkspaceBrowserPage(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.5f))
+                    // Flat list rows use spacing and selection instead of per-row rules.
                 }
             } else {
                 items(
@@ -2273,5 +2281,5 @@ private fun FolderItemRow(
             )
         }
     }
-    HorizontalDivider(thickness = 0.5.dp, color = DarkGrayBorder.copy(alpha = 0.5f))
+    // Flat list rows use spacing and selection instead of per-row rules.
 }
