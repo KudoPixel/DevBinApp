@@ -101,33 +101,25 @@ class OpenJdk25ToolchainTest {
         assertEquals(File(fakeFilesDir, "tools").absolutePath, toolsDir.absolutePath)
 
         val openJdkDir = manager.getOpenJdk25Directory(fakeFilesDir)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25").absolutePath, openJdkDir.absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk").absolutePath, openJdkDir.absolutePath)
 
         val javaHome = manager.getJavaHome(fakeFilesDir)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk").absolutePath, javaHome.absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk").absolutePath, javaHome.absolutePath)
 
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/java").absolutePath, manager.getJavaBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/javac").absolutePath, manager.getJavacBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/jar").absolutePath, manager.getJarBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/jshell").absolutePath, manager.getJshellBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/release").absolutePath, manager.getReleaseFile(fakeFilesDir).absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk/bin/java").absolutePath, manager.getJavaBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk/bin/javac").absolutePath, manager.getJavacBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk/bin/jar").absolutePath, manager.getJarBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk/bin/jshell").absolutePath, manager.getJshellBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk/release").absolutePath, manager.getReleaseFile(fakeFilesDir).absolutePath)
 
         val env = manager.getJdkEnvironment(javaHome)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk").absolutePath, env["JAVA_HOME"])
-        val ldPath = env["LD_LIBRARY_PATH"] ?: ""
-        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib", ldPath.indexOf("/tools/openjdk-25/jdk/lib") >= 0)
-        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib/server", ldPath.indexOf("/tools/openjdk-25/jdk/lib/server") >= 0)
-        val binPath = env["PATH"] ?: ""
-        assertTrue("PATH must contain /tools/openjdk-25/jdk/bin", binPath.indexOf("/tools/openjdk-25/jdk/bin") >= 0)
+        assertEquals(File(fakeFilesDir, "lumina/lib/jvm/java-25-openjdk").absolutePath, env["JAVA_HOME"])
+        assertFalse(env.containsKey("LD_LIBRARY_PATH"))
+        assertTrue(env["PATH"]!!.split(":").contains(File(fakeFilesDir, "lumina/bin").absolutePath))
     }
 
     @Test
     fun testOpenJdk25InstallationCheckWithoutEcj() {
-        assertEquals(
-            "https://drive.usercontent.google.com/download?id=1mlTuZvOq87EldaHWt4weTl1PtOQ_kLru&export=download&confirm=t&uuid=77d45834-1b56-40ad-aac0-f5edbecf7662",
-            OpenJdk25ToolchainManager.DEFAULT_OPENJDK25_URL
-        )
-
         val manager = OpenJdk25ToolchainManager.getInstance()
         val tempFilesDir = File(System.getProperty("java.io.tmpdir"), "test_jdk25_env_" + System.currentTimeMillis())
         tempFilesDir.mkdirs()
@@ -162,7 +154,9 @@ class OpenJdk25ToolchainTest {
         val dummyBytes = ByteArray(5 * 1024 * 1024 + 100)
         libModules.writeBytes(dummyBytes)
 
-        // Now with full OpenJDK 25.0.5 structure (and without any ECJ), should be installed!
+        assertFalse("Files alone do not establish package ownership", manager.isJdkInstalled(tempFilesDir))
+        val db = File(tempFilesDir, "lumina/var/lib/pacman/local/openjdk-25-25.0.5.1-1").apply { mkdirs() }
+        File(db, "desc").writeText("%NAME%\nopenjdk-25\n\n%VERSION%\n25.0.5.1-1\n")
         assertTrue("With full OpenJDK structure and no ECJ requirement, isJdkInstalled should return true", manager.isJdkInstalled(tempFilesDir))
     }
 }

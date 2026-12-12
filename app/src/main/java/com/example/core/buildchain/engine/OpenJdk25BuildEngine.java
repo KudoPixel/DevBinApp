@@ -13,7 +13,7 @@ import java.util.Map;
  *
  * Capabilities:
  * 1. Coordinates full OpenJDK 25.0.5 toolchain (javac, java, jar).
- * 2. Compiles multi-file Java packages using absolute paths: <app-private-files>/tools/openjdk-25/jdk/bin/javac.
+ * 2. Compiles multi-file Java packages using absolute paths: <app-private-files>/lumina/lib/jvm/java-25-openjdk/bin/javac.
  * 3. Supports linker-based invocation (/system/bin/linker64) for Android W^X compatibility.
  * 4. Captures live stdout, stderr, exit codes, and provides graceful in-process fallback
  *    if strict platform SELinux policies restrict process execution on Android 10+ (targetSdkVersion >= 29).
@@ -30,17 +30,17 @@ public final class OpenJdk25BuildEngine implements IProjectBuildEngine {
 
     @Override
     public String getEngineName() {
-        return "OpenJDK 25.0.5 Native Toolchain (ARM64)";
+        return "OpenJDK 25 Native Toolchain";
     }
 
     @Override
     public String getEngineDescription() {
-        return "Full OpenJDK 25.0.5 64-Bit Server VM toolchain with javac, java, jar, and modular image (lib/modules).";
+        return "OpenJDK 25 toolchain with javac, java, jar, and modular image (lib/modules).";
     }
 
     @Override
     public boolean isAvailable(BuildContext context) {
-        if (!toolchainManager.isArm64Architecture()) {
+        if (!toolchainManager.isSupportedArchitecture()) {
             return false;
         }
         if (context == null || context.getFilesDir() == null) {
@@ -63,13 +63,13 @@ public final class OpenJdk25BuildEngine implements IProjectBuildEngine {
                 : new File("/data/user/0/" + packageName + "/files");
         File javaHome = toolchainManager.getJavaHome(filesDir);
 
-        emit(logs, logCallback, TerminalLogEntry.LineKind.COMMAND, "$ devbin-engine --mode=openjdk-25-aarch64 :app:compileDebugJavaWithJavac");
+        emit(logs, logCallback, TerminalLogEntry.LineKind.COMMAND, "$ devbin-engine --mode=openjdk-25 :app:compileDebugJavaWithJavac");
         emit(logs, logCallback, TerminalLogEntry.LineKind.STDOUT, "[Engine] Initializing OpenJDK 25.0.5 Toolchain Pipeline...");
 
         // 1. Ensure OpenJDK 25.0.5 is installed
         if (!toolchainManager.isJdkInstalled(filesDir)) {
             emit(logs, logCallback, TerminalLogEntry.LineKind.STDOUT, "[Toolchain] OpenJDK 25.0.5 not detected. Starting automated installation...");
-            boolean installed = toolchainManager.installOpenJdk25(filesDir, null, logCallback);
+            boolean installed = toolchainManager.installOpenJdk25(filesDir, logCallback);
             if (!installed) {
                 emit(logs, logCallback, TerminalLogEntry.LineKind.STDERR,
                         "FAILURE: Could not initialize OpenJDK 25.0.5 toolchain on this device.");
@@ -80,7 +80,6 @@ public final class OpenJdk25BuildEngine implements IProjectBuildEngine {
         // 2. Report OpenJDK 25 Environment
         Map<String, String> env = toolchainManager.getJdkEnvironment(javaHome);
         emit(logs, logCallback, TerminalLogEntry.LineKind.STDOUT, "[Environment] JAVA_HOME=" + env.get("JAVA_HOME"));
-        emit(logs, logCallback, TerminalLogEntry.LineKind.STDOUT, "[Environment] LD_LIBRARY_PATH=" + env.get("LD_LIBRARY_PATH"));
 
         // 3. Verify java runtime version
         File javaBin = toolchainManager.getJavaBinary(filesDir);

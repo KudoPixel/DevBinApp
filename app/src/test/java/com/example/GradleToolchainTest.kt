@@ -49,7 +49,7 @@ class GradleToolchainTest {
         assertEquals(File(fakeFilesDir, "tools/gradle/gradle-9.8.2/bin/gradle").absolutePath, gradleBin.absolutePath)
 
         val gradleUserHome = manager.getGradleUserHome(fakeFilesDir)
-        assertEquals(File(fakeFilesDir, "home/.programs/gradle").absolutePath, gradleUserHome.absolutePath)
+        assertEquals(File(fakeFilesDir, "home/.gradle").absolutePath, gradleUserHome.absolutePath)
     }
 
     @Test
@@ -92,30 +92,24 @@ class GradleToolchainTest {
 
         val javaHome = env["JAVA_HOME"]
         assertNotNull("JAVA_HOME must be present", javaHome)
-        assertTrue(javaHome!!.contains("openjdk-25/jdk"))
+        assertTrue(javaHome!!.contains("lumina/lib/jvm/java-25-openjdk"))
 
-        val gradleHome = env["GRADLE_HOME"]
-        assertNotNull("GRADLE_HOME must be present", gradleHome)
-        assertEquals(File(fakeFilesDir, "tools/gradle/gradle-9.8.2").absolutePath, gradleHome)
-
-        val gradleUserHome = env["GRADLE_USER_HOME"]
-        assertNotNull("GRADLE_USER_HOME must be present", gradleUserHome)
-        assertEquals(File(fakeFilesDir, "home/.programs/gradle").absolutePath, gradleUserHome)
-
+        assertFalse(env.containsKey("GRADLE_HOME"))
+        assertFalse(env.containsKey("GRADLE_USER_HOME"))
+        assertFalse(env.containsKey("ANDROID_USER_HOME"))
+        assertFalse(env.containsKey("ANDROID_SDK_ROOT"))
         val path = env["PATH"]
         assertNotNull("PATH must be present", path)
         // Verify OpenJDK bin and Gradle bin are both prepended
         val pathSegments = path!!.split(":")
-        assertTrue("PATH must contain JDK bin", pathSegments.any { it.contains("openjdk-25/jdk/bin") })
+        assertTrue("PATH must contain Lumina bin", pathSegments.contains(File(fakeFilesDir, "lumina/bin").absolutePath))
         assertTrue("PATH must contain Gradle bin", pathSegments.any { it.contains("gradle-9.8.2/bin") })
 
         val gradleOpts = env["GRADLE_OPTS"]
         assertNotNull("GRADLE_OPTS must be present", gradleOpts)
         assertTrue("GRADLE_OPTS must enforce no daemon", gradleOpts!!.contains("org.gradle.daemon=false"))
 
-        val ldLibraryPath = env["LD_LIBRARY_PATH"]
-        assertNotNull("LD_LIBRARY_PATH must be present", ldLibraryPath)
-        assertTrue(ldLibraryPath!!.contains("openjdk-25/jdk/lib"))
+        assertFalse(env.containsKey("LD_LIBRARY_PATH"))
     }
 
     @Test

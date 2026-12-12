@@ -1,14 +1,9 @@
 package com.example.core.toolchain;
 
 import java.io.File;
-import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Centralized Manager for Application Temporary Directory (<files_dir>/.temp),
- * User Home Directory (<files_dir>/home), and Per-Program Home Directories
- * (<files_dir>/home/.programs/<program>).
- */
+/** Application-owned home and temporary storage. */
 public final class RuntimeTempManager {
 
     /**
@@ -17,20 +12,6 @@ public final class RuntimeTempManager {
      */
     public static final String RUNTIME_TMP_DIR_NAME = ".temp";
     public static final String LEGACY_RUNTIME_TMP_DIR_NAME = "runtime-tmp";
-
-    /**
-     * Dot-prefixed container folder inside user's home directory (<files_dir>/home/.programs)
-     * where each program's dedicated home directory is created.
-     */
-    public static final String PROGRAMS_HOME_DIR_NAME = ".programs";
-
-    public static final String PROGRAM_GRADLE = "gradle";
-    public static final String PROGRAM_ANDROID = "android";
-    public static final String PROGRAM_JAVA = "java";
-    public static final String PROGRAM_ZSH = "zsh";
-    public static final String PROGRAM_CURL = "curl";
-    public static final String PROGRAM_GIT = "git";
-    public static final String PROGRAM_AAPT2 = "aapt2";
 
     public static final String STALE_TERMUX_TMP = "/data/data/com.termux/files/usr/tmp";
     public static final String STALE_TERMUX_HOME = "/data/data/com.termux/files/home";
@@ -44,7 +25,7 @@ public final class RuntimeTempManager {
 
     /**
      * Registers the application's authoritative filesDir from Android Context
-     * and initializes <files_dir>/.temp, <files_dir>/home, and <files_dir>/home/.programs/*.
+     * and initializes <files_dir>/.temp, <files_dir>/home.
      */
     public static synchronized void initAppDirs(File filesDir, File cacheDir) {
         if (filesDir != null) {
@@ -57,7 +38,6 @@ public final class RuntimeTempManager {
         if (baseDir != null) {
             ensureRuntimeTempDir(baseDir);
             ensureProcessHome(baseDir);
-            ensureAllProgramHomes(baseDir);
         }
     }
 
@@ -201,89 +181,16 @@ public final class RuntimeTempManager {
         return home;
     }
 
-    /**
-     * Resolves and ensures the dot-prefixed container directory inside user's home (<files_dir>/home/.programs)
-     * where each program's dedicated home directory resides.
-     */
-    public static synchronized File ensureProgramsHomeRoot(File filesOrAnyDir) {
-        File userHome = ensureProcessHome(filesOrAnyDir);
-        File programsRoot = new File(userHome, PROGRAMS_HOME_DIR_NAME);
-        if (!programsRoot.exists()) {
-            programsRoot.mkdirs();
-        }
-        setDirPermissions(programsRoot);
-        return programsRoot;
-    }
-
-    /**
-     * Resolves and ensures a specific program's home directory inside <files_dir>/home/.programs/<programName>.
-     */
-    public static synchronized File ensureProgramHome(File filesOrAnyDir, String programName) {
-        File programsRoot = ensureProgramsHomeRoot(filesOrAnyDir);
-        String safeName = (programName != null && !programName.trim().isEmpty())
-                ? programName.trim()
-                : "default";
-        File programHome = new File(programsRoot, safeName);
-        if (!programHome.exists()) {
-            programHome.mkdirs();
-        }
-        setDirPermissions(programHome);
-        return programHome;
-    }
-
-    /**
-     * Ensures all standard toolchain program home directories exist inside <files_dir>/home/.programs/.
-     */
-    public static synchronized void ensureAllProgramHomes(File filesOrAnyDir) {
-        ensureProgramHome(filesOrAnyDir, PROGRAM_GRADLE);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_ANDROID);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_JAVA);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_ZSH);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_CURL);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_GIT);
-        ensureProgramHome(filesOrAnyDir, PROGRAM_AAPT2);
-    }
-
-    /**
-     * Returns Gradle's program home directory: <files_dir>/home/.programs/gradle
-     */
     public static synchronized File ensureGradleUserHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_GRADLE);
+        File dir = new File(ensureProcessHome(filesOrAnyDir), ".gradle");
+        dir.mkdirs();
+        return dir;
     }
 
-    /**
-     * Returns Android tools' program home directory: <files_dir>/home/.programs/android
-     */
     public static synchronized File ensureAndroidUserHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_ANDROID);
-    }
-
-    /**
-     * Returns Java's program home directory: <files_dir>/home/.programs/java
-     */
-    public static synchronized File ensureJavaProgramHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_JAVA);
-    }
-
-    /**
-     * Returns Zsh's program home directory: <files_dir>/home/.programs/zsh
-     */
-    public static synchronized File ensureZshProgramHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_ZSH);
-    }
-
-    /**
-     * Returns curl's program home directory: <files_dir>/home/.programs/curl
-     */
-    public static synchronized File ensureCurlProgramHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_CURL);
-    }
-
-    /**
-     * Returns git's program home directory: <files_dir>/home/.programs/git
-     */
-    public static synchronized File ensureGitProgramHome(File filesOrAnyDir) {
-        return ensureProgramHome(filesOrAnyDir, PROGRAM_GIT);
+        File dir = new File(ensureProcessHome(filesOrAnyDir), ".android");
+        dir.mkdirs();
+        return dir;
     }
 
     public static String getUserHomeJvmArg(File processHome) {
@@ -295,117 +202,12 @@ public final class RuntimeTempManager {
         return "-Duser.home=" + effectiveHome.getAbsolutePath();
     }
 
-    /**
-     * Applies TMPDIR, TMP, TEMP, and TEMPDIR environment variables pointing to <files_dir>/.temp
-     * and scrubs any inherited stale Termux or legacy cache/runtime-tmp temporary paths.
-     */
-    public static void applyRuntimeTempEnvironment(Map<String, String> env, File runtimeTmpOrAnyDir) {
-        if (env == null) {
-            return;
-        }
-        File runtimeTmp = ensureRuntimeTempDir(runtimeTmpOrAnyDir);
-        String tmpPath = runtimeTmp.getAbsolutePath();
-        env.put("TMPDIR", tmpPath);
-        env.put("TMP", tmpPath);
-        env.put("TEMP", tmpPath);
-        env.put("TEMPDIR", tmpPath);
-
-        File appFiles = resolveAppFilesDir(runtimeTmpOrAnyDir);
-        File appRoot = resolveAppDataRoot(appFiles);
-        String legacyCacheTmp = (appRoot != null)
-                ? new File(new File(appRoot, "cache"), LEGACY_RUNTIME_TMP_DIR_NAME).getAbsolutePath()
-                : null;
-        String legacyFilesTmp = (appFiles != null)
-                ? new File(appFiles, LEGACY_RUNTIME_TMP_DIR_NAME).getAbsolutePath()
-                : null;
-
-        Map<String, String> snapshot = new HashMap<>(env);
-        for (Map.Entry<String, String> entry : snapshot.entrySet()) {
-            String val = entry.getValue();
-            if (val != null) {
-                String cleaned = val.replace(STALE_TERMUX_TMP, tmpPath);
-                if (legacyCacheTmp != null) {
-                    cleaned = cleaned.replace(legacyCacheTmp, tmpPath);
-                }
-                if (legacyFilesTmp != null) {
-                    cleaned = cleaned.replace(legacyFilesTmp, tmpPath);
-                }
-                if (!cleaned.equals(val)) {
-                    env.put(entry.getKey(), cleaned);
-                }
-            }
-        }
+    public static void applyRuntimeTempEnvironment(Map<String, String> env, File filesOrAnyDir) {
+        if (env != null) env.put("TMPDIR", ensureRuntimeTempDir(filesOrAnyDir).getAbsolutePath());
     }
 
-    /**
-     * Applies user home (<files_dir>/home) and per-program home (<files_dir>/home/.programs/*)
-     * environment variables.
-     */
     public static void applyProcessHomeEnvironment(Map<String, String> env, File filesOrAnyDir) {
-        if (env == null) return;
-        File appFiles = resolveAppFilesDir(filesOrAnyDir);
-        File processHome = ensureProcessHome(appFiles);
-        File programsRoot = ensureProgramsHomeRoot(appFiles);
-        File gradleUserHome = ensureGradleUserHome(appFiles);
-        File androidUserHome = ensureAndroidUserHome(appFiles);
-        File javaProgramHome = ensureJavaProgramHome(appFiles);
-        File zshProgramHome = ensureZshProgramHome(appFiles);
-        File curlProgramHome = ensureCurlProgramHome(appFiles);
-        File runtimeTmp = ensureRuntimeTempDir(appFiles);
-        File androidSdk = new File(new File(appFiles, "tools"), "android-sdk");
-        File zshRoot = ToolchainProcessBuilder.resolveZshRootDir(appFiles);
-        File zshDataDir = new File(zshRoot, "share/zsh");
-
-        String homePath = processHome.getAbsolutePath();
-        String tmpPath = runtimeTmp.getAbsolutePath();
-
-        env.put("FILES_DIR", appFiles.getAbsolutePath());
-        env.put("HOME", homePath);
-        env.put("USER_HOME", homePath);
-        env.put("PROGRAMS_HOME_ROOT", programsRoot.getAbsolutePath());
-        env.put("GRADLE_USER_HOME", gradleUserHome.getAbsolutePath());
-        env.put("ANDROID_USER_HOME", androidUserHome.getAbsolutePath());
-        env.remove("ANDROID_PREFS_ROOT");
-        env.remove("ANDROID_SDK_HOME");
-        env.put("JAVA_USER_HOME", javaProgramHome.getAbsolutePath());
-        env.put("ZDOTDIR", zshProgramHome.getAbsolutePath());
-        env.put("ZSH_ROOT", zshRoot.getAbsolutePath());
-        env.put("ZSH_BUNDLE_ROOT", zshRoot.getAbsolutePath());
-        env.put("ZSH_DATA_DIR", zshDataDir.getAbsolutePath());
-        env.put("CURL_HOME", curlProgramHome.getAbsolutePath());
-        env.put("ANDROID_HOME", androidSdk.getAbsolutePath());
-        env.put("ANDROID_SDK_ROOT", androidSdk.getAbsolutePath());
-
-        // Scrub any inherited environment variables pointing to stale Termux home or legacy gradle-home
-        String legacyGradleHome = new File(appFiles, "gradle-home").getAbsolutePath();
-        Map<String, String> snapshot = new HashMap<>(env);
-        for (Map.Entry<String, String> entry : snapshot.entrySet()) {
-            String val = entry.getValue();
-            if (val != null) {
-                String cleaned = val
-                        .replace(STALE_TERMUX_HOME, homePath)
-                        .replace(legacyGradleHome, gradleUserHome.getAbsolutePath());
-                if (!cleaned.equals(val)) {
-                    env.put(entry.getKey(), cleaned);
-                }
-            }
-        }
-
-        // Inject JAVA_TOOL_OPTIONS so every JVM and forked child JVM uses <files_dir>/.temp and program homes
-        String requiredJvmToolOpts = "-Djava.io.tmpdir=" + tmpPath
-                + " -Duser.home=" + homePath
-                + " -Djava.util.prefs.userRoot=" + javaProgramHome.getAbsolutePath()
-                + " -Dorg.gradle.user.home=" + gradleUserHome.getAbsolutePath();
-        env.put("JAVA_TOOL_OPTIONS", requiredJvmToolOpts);
-
-        try {
-            System.setProperty("user.home", homePath);
-            System.setProperty("java.io.tmpdir", tmpPath);
-            System.setProperty("java.util.prefs.userRoot", javaProgramHome.getAbsolutePath());
-            System.clearProperty("ANDROID_PREFS_ROOT");
-            System.clearProperty("ANDROID_SDK_HOME");
-        } catch (Exception ignored) {
-        }
+        if (env != null) env.put("HOME", ensureProcessHome(filesOrAnyDir).getAbsolutePath());
     }
 
     /**
@@ -424,7 +226,6 @@ public final class RuntimeTempManager {
         File appFiles = resolveAppFilesDir(filesOrAnyDir);
         File runtimeTmp = ensureRuntimeTempDir(appFiles);
         File home = ensureProcessHome(appFiles);
-        File gradleUserHome = ensureGradleUserHome(appFiles);
         File appRoot = resolveAppDataRoot(appFiles);
 
         String tmpPath = runtimeTmp.getAbsolutePath();
@@ -436,11 +237,9 @@ public final class RuntimeTempManager {
         if (appFiles != null) {
             String legacyFilesTmp = new File(appFiles, LEGACY_RUNTIME_TMP_DIR_NAME).getAbsolutePath();
             String legacyToolsCacheTmp = new File(new File(new File(appFiles, "tools"), "cache"), LEGACY_RUNTIME_TMP_DIR_NAME).getAbsolutePath();
-            String legacyGradleHome = new File(appFiles, "gradle-home").getAbsolutePath();
             result = result
                     .replace(legacyFilesTmp, tmpPath)
-                    .replace(legacyToolsCacheTmp, tmpPath)
-                    .replace(legacyGradleHome, gradleUserHome.getAbsolutePath());
+                    .replace(legacyToolsCacheTmp, tmpPath);
         }
         if (home != null) {
             result = result.replace(STALE_TERMUX_HOME, home.getAbsolutePath());

@@ -61,29 +61,11 @@ public final class AndroidSdkAndAapt2Manager {
     }
 
     public File getAapt2Binary(File filesDir) {
-        File dir = getAapt2Dir(filesDir);
-        File bin = new File(dir, "aapt2");
-        if (bin.exists()) return bin;
-        return findFileRecursive(dir, "aapt2");
+        return new File(getAapt2Dir(filesDir), "aapt2");
     }
 
     public File getSmokeTestProjectDir(File filesDir) {
         return new File(RuntimeTempManager.ensureRuntimeTempDir(filesDir), "apk-smoke-test");
-    }
-
-    private File findFileRecursive(File dir, String name) {
-        if (dir == null || !dir.exists() || !dir.isDirectory()) return null;
-        File[] children = dir.listFiles();
-        if (children == null) return null;
-        for (File child : children) {
-            if (child.isDirectory()) {
-                File found = findFileRecursive(child, name);
-                if (found != null) return found;
-            } else if (child.getName().equals(name)) {
-                return child;
-            }
-        }
-        return null;
     }
 
     private void log(LiveBuildLogCallback cb, TerminalLogEntry.LineKind kind, String msg) {
@@ -100,7 +82,7 @@ public final class AndroidSdkAndAapt2Manager {
 
     public boolean isAapt2Installed(File filesDir) {
         File bin = getAapt2Binary(filesDir);
-        return bin != null && bin.exists() && bin.canExecute();
+        return bin.isFile() && bin.canExecute() && ToolchainPackageManager.getInstance().isInstalled(filesDir, ToolchainPackageManager.TOOL_AAPT2);
     }
 
     public File getDownloadsDir(File filesDir) {
@@ -172,6 +154,10 @@ public final class AndroidSdkAndAapt2Manager {
 
             File sdkManagerBin = getSdkManagerBin(filesDir);
             if (sdkManagerBin.exists()) {
+                String launcher = new String(java.nio.file.Files.readAllBytes(sdkManagerBin.toPath()), StandardCharsets.UTF_8);
+                if (launcher.startsWith("#!/bin/sh")) {
+                    java.nio.file.Files.write(sdkManagerBin.toPath(), ("#!/system/bin/sh" + launcher.substring(9)).getBytes(StandardCharsets.UTF_8));
+                }
                 sdkManagerBin.setExecutable(true, false);
                 setExecutableRecursive(latestDir);
                 log(logCallback, TerminalLogEntry.LineKind.SUCCESS, "[SDK] Command-line tools successfully installed at " + latestDir.getAbsolutePath());
@@ -240,37 +226,19 @@ public final class AndroidSdkAndAapt2Manager {
     }
 
     public boolean downloadAndExtractAapt2(File filesDir, LiveBuildLogCallback logCallback) {
-        File aapt2Bin = getAapt2Binary(filesDir);
-        if (aapt2Bin != null && aapt2Bin.exists() && aapt2Bin.canExecute()) {
-            log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[AAPT2] Custom AAPT2 already present at " + aapt2Bin.getAbsolutePath());
-            return true;
-        }
-
+        if (isAapt2Installed(filesDir)) return true;
         try {
             InstalledPackageRecord record = ToolchainPackageManager.getInstance().installPackage(
-                    filesDir,
-                    ToolchainPackageManager.TOOL_AAPT2,
-                    msg -> log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[AAPT2] " + msg)
-            );
-
-            File aapt2Dir = getAapt2Dir(filesDir);
-            aapt2Bin = getAapt2Binary(filesDir);
-            if (aapt2Bin != null && aapt2Bin.exists()) {
-                aapt2Bin.setExecutable(true, false);
-                setExecutableRecursive(aapt2Dir);
-
-                List<String> versionCmd = Arrays.asList(aapt2Bin.getAbsolutePath(), "version");
-                GradleToolchainManager.ProcessOutput versionOut = runProcess(versionCmd, aapt2Dir, new HashMap<>(), logCallback);
-                log(logCallback, TerminalLogEntry.LineKind.SUCCESS,
-                        "[AAPT2] " + record.getName() + " v" + record.getVersion()
-                                + " verified! Output: " + versionOut.stdout.trim());
-                return true;
-            } else {
-                log(logCallback, TerminalLogEntry.LineKind.STDERR, "[AAPT2] aapt2 binary not found after extraction.");
-                return false;
-            }
+                    filesDir, ToolchainPackageManager.TOOL_AAPT2,
+                    msg -> log(logCallback, TerminalLogEntry.LineKind.STDOUT, msg));
+            if (!isAapt2Installed(filesDir)) throw new IOException("AAPT2 not installed");
+            GradleToolchainManager.ProcessOutput version = runProcess(
+                    Arrays.asList(getAapt2Binary(filesDir).getAbsolutePath(), "version"), filesDir, new HashMap<>(), logCallback);
+            if (version.exitCode != 0) throw new IOException("AAPT2 version check failed");
+            log(logCallback, TerminalLogEntry.LineKind.SUCCESS, record.getName() + " " + record.getVersion() + " installed");
+            return true;
         } catch (Exception e) {
-            log(logCallback, TerminalLogEntry.LineKind.STDERR, "[AAPT2] Exception during AAPT2 download/extraction: " + e.getMessage());
+            log(logCallback, TerminalLogEntry.LineKind.STDERR, "Android build tools installation failed: " + e.getMessage());
             return false;
         }
     }
@@ -290,13 +258,10 @@ public final class AndroidSdkAndAapt2Manager {
     }
 
     public synchronized boolean uninstallAapt2(File filesDir, LiveBuildLogCallback logCallback) {
-        File aapt2Dir = getAapt2Dir(filesDir);
-        if (aapt2Dir.exists()) {
-            deleteRecursively(aapt2Dir);
-        }
-        ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_AAPT2);
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[AAPT2] Uninstalled AAPT2 from " + aapt2Dir.getAbsolutePath());
-        return !isAapt2Installed(filesDir);
+        boolean removed = ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_AAPT2);
+        log(logCallback, removed ? TerminalLogEntry.LineKind.STDOUT : TerminalLogEntry.LineKind.STDERR,
+                removed ? "Android build tools removed" : "Android build tools removal failed");
+        return removed;
     }
 
     public boolean createSmokeTestProject(File filesDir, File aapt2Bin, LiveBuildLogCallback logCallback) {

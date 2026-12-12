@@ -35,8 +35,8 @@ import java.util.zip.ZipInputStream;
  * 2. Checksum validation against official SHA-256 (21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607).
  * 3. Safe installation in private app storage (<filesDir>/tools/gradle/gradle-9.8.2/) avoiding nested directories.
  * 4. Executable permissions preservation (bin/gradle).
- * 5. Direct connection to portable OpenJDK 25 (JAVA_HOME, LD_LIBRARY_PATH, PATH).
- * 6. Private GRADLE_USER_HOME (<filesDir>/gradle-home/) with --no-daemon enforcement for Android process lifecycle.
+ * 5. Direct connection to portable OpenJDK 25 (JAVA_HOME, PATH).
+ * 6. Gradle user home (<filesDir>/home/.gradle/) with --no-daemon enforcement for Android process lifecycle.
  * 7. Dual execution strategy: /system/bin/sh bin/gradle wrapper + org.gradle.launcher.GradleMain direct JVM invocation.
  * 8. Comprehensive 5-stage validation test suite.
  */
@@ -60,7 +60,7 @@ public final class GradleToolchainManager {
     public static final String TOOLS_SUBDIR = "tools";
     public static final String GRADLE_SUBDIR = "gradle";
     public static final String GRADLE_HOME_SUBDIR = "gradle-9.8.2";
-    public static final String GRADLE_USER_HOME_NAME = "gradle-home";
+    public static final String GRADLE_USER_HOME_NAME = ".gradle";
 
     private static GradleToolchainManager sInstance;
 
@@ -287,7 +287,7 @@ public final class GradleToolchainManager {
         OpenJdk25ToolchainManager jdkManager = OpenJdk25ToolchainManager.getInstance();
         if (!jdkManager.isJdkInstalled(filesDir)) {
             log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[Dependency] OpenJDK 25 not found. Installing OpenJDK 25 first...");
-            boolean jdkOk = jdkManager.installOpenJdk25(filesDir, null, logCallback);
+            boolean jdkOk = jdkManager.installOpenJdk25(filesDir, logCallback);
             if (!jdkOk) {
                 log(logCallback, TerminalLogEntry.LineKind.STDERR, "ERROR: Cannot install Gradle without OpenJDK 25 runtime.");
                 return false;
@@ -491,8 +491,8 @@ public final class GradleToolchainManager {
      * Patches Gradle's bin/gradle startup shell script for Android compatibility.
      * Ensures:
      * 1. No literal nested quotes in DEFAULT_JVM_OPTS that break Android Toybox xargs.
-     * 2. Explicit -Djava.io.tmpdir=<cache/runtime-tmp>, -Duser.home=<files/home>, and -Dorg.gradle.user.home=<files/gradle-home>.
-     * 3. Automatic mkdir -p of runtime-tmp, home, and gradle-home right inside bin/gradle before java starts.
+     * 2. Explicit -Djava.io.tmpdir=<cache/runtime-tmp>, -Duser.home=<files/home>.
+     * 3. Android shell interpreter for command-line launches.
      */
     public boolean patchGradleScriptForAndroid(File gradleHome) {
         if (gradleHome == null || !gradleHome.exists()) return false;
@@ -515,30 +515,19 @@ public final class GradleToolchainManager {
             File appFilesDir = RuntimeTempManager.resolveAppFilesDir(gradleHome);
             File runtimeTmp = RuntimeTempManager.ensureRuntimeTempDir(appFilesDir);
             File processHome = RuntimeTempManager.ensureProcessHome(appFilesDir);
-            File gradleUserHome = getGradleUserHome(appFilesDir);
-            if (!gradleUserHome.exists()) {
-                gradleUserHome.mkdirs();
-            }
-
             String tmpPath = runtimeTmp.getAbsolutePath();
             String homePath = processHome.getAbsolutePath();
-            String gradleUserHomePath = gradleUserHome.getAbsolutePath();
             ToolchainSettingsManager.ToolchainSettings settings = ToolchainSettingsManager.getInstance().load(appFilesDir);
 
             String requiredJvmFlags = settings.formatMemoryJvmFlags()
                     + " -Djava.io.tmpdir=" + tmpPath
                     + " -Duser.home=" + homePath
-                    + " -Dorg.gradle.user.home=" + gradleUserHomePath
                     + " -Dorg.gradle.daemon=" + settings.gradleDaemonEnabled
                     + " -Dorg.gradle.parallel=" + settings.gradleParallelEnabled
                     + " -Dorg.gradle.caching=" + settings.gradleBuildCacheEnabled
                     + " -Dfile.encoding=UTF-8";
 
-            String desiredDefaultJvmOptsLine = "mkdir -p \"" + tmpPath + "\" \"" + homePath + "\" \"" + gradleUserHomePath + "\" 2>/dev/null || true\n"
-                    + "export HOME=\"" + homePath + "\"\n"
-                    + "export TMPDIR=\"" + tmpPath + "\"\n"
-                    + "export GRADLE_USER_HOME=\"" + gradleUserHomePath + "\"\n"
-                    + "DEFAULT_JVM_OPTS=\"" + requiredJvmFlags
+            String desiredDefaultJvmOptsLine = "DEFAULT_JVM_OPTS=\"" + requiredJvmFlags
                     + " -javaagent:$APP_HOME/lib/agents/gradle-instrumentation-agent-" + GRADLE_VERSION + ".jar\"";
 
             // Replace any existing DEFAULT_JVM_OPTS=... line (whether unpatched or previously patched)
@@ -547,15 +536,8 @@ public final class GradleToolchainManager {
             for (int i = 0; i < lines.length; i++) {
                 String line = lines[i];
                 String trimmed = line.trim();
-                // Skip our previously injected mkdir/export preamble lines so we don't duplicate them
-                if (trimmed.startsWith("mkdir -p \"") && (trimmed.contains("runtime-tmp") || trimmed.contains("/.temp"))) {
-                    modified = true;
-                    continue;
-                }
-                if ((trimmed.startsWith("export HOME=\"") || trimmed.startsWith("export TMPDIR=\"") || trimmed.startsWith("export GRADLE_USER_HOME=\""))
-                        && (i + 4 < lines.length && (lines[i + 1].trim().startsWith("export ") || lines[i + 1].trim().startsWith("DEFAULT_JVM_OPTS=")))) {
-                    modified = true;
-                    continue;
+                if (i == 0 && line.startsWith("#!")) {
+                    line = "#!/system/bin/sh";
                 }
                 if (trimmed.startsWith("DEFAULT_JVM_OPTS=")) {
                     if (!line.equals(desiredDefaultJvmOptsLine)) {
@@ -1054,22 +1036,15 @@ public final class GradleToolchainManager {
         if (settings.gradleStacktraceEnabled && !effectiveArgs.contains("--stacktrace")) {
             effectiveArgs.add("--stacktrace");
         }
-        boolean hasGradleUserHomeArg = false;
         boolean hasTmpDirArg = false;
         boolean hasUserHomeArg = false;
         for (String arg : effectiveArgs) {
-            if (arg.startsWith("-Dorg.gradle.user.home=") || arg.startsWith("--gradle-user-home")) {
-                hasGradleUserHomeArg = true;
-            }
             if (arg.startsWith("-Djava.io.tmpdir=")) {
                 hasTmpDirArg = true;
             }
             if (arg.startsWith("-Duser.home=")) {
                 hasUserHomeArg = true;
             }
-        }
-        if (!hasGradleUserHomeArg) {
-            effectiveArgs.add("-Dorg.gradle.user.home=" + gradleUserHome.getAbsolutePath());
         }
         if (!hasTmpDirArg) {
             effectiveArgs.add(RuntimeTempManager.getJavaIoTmpdirJvmArg(runtimeTmp));
@@ -1140,7 +1115,6 @@ public final class GradleToolchainManager {
         jvmCmd.add("-Dorg.gradle.caching=" + settings.gradleBuildCacheEnabled);
         jvmCmd.add(RuntimeTempManager.getJavaIoTmpdirJvmArg(runtimeTmp));
         jvmCmd.add(RuntimeTempManager.getUserHomeJvmArg(processHome));
-        jvmCmd.add("-Dorg.gradle.user.home=" + gradleUserHome.getAbsolutePath());
 
         File agentJar = new File(gradleHome, "lib/agents/gradle-instrumentation-agent-" + GRADLE_VERSION + ".jar");
         if (agentJar.exists()) {
@@ -1336,7 +1310,7 @@ public final class GradleToolchainManager {
         File userHome = getGradleUserHome(filesDir);
         boolean s5Passed = userHome.exists() && userHome.isDirectory();
         steps.add(new ValidationStepResult(
-                "GRADLE_USER_HOME Persistence",
+                "Gradle user home persistence",
                 s5Passed,
                 s5Passed ? 0 : 1,
                 "UserHome: " + userHome.getAbsolutePath(),

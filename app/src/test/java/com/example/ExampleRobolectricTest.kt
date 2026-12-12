@@ -396,8 +396,8 @@ class ExampleRobolectricTest {
         val homeDir = com.example.core.zsh.ZshManager.getUserHomeDir(app.filesDir)
         com.example.core.zsh.ZshManager.ensureUserHomeConfigured(app.filesDir)
 
-        // Verify `ide` wrapper executable exists in tools/zsh/bin/ide
-        val ideBin = File(com.example.core.zsh.ZshManager.getZshRootDir(app.filesDir), "bin/ide")
+        // Verify `ide` wrapper executable exists in files/bin/ide
+        val ideBin = File(app.filesDir, "bin/ide")
         assertTrue(ideBin.exists() && ideBin.canExecute())
 
         // Create text and binary test files in ~ and project folders

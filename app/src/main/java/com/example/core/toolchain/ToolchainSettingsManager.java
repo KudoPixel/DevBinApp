@@ -7,7 +7,7 @@ import java.util.Properties;
 
 /**
  * Centralized persistent configuration manager for Gradle Build Settings and Java JVM Memory allocation.
- * Persists user-configured settings to <files_dir>/home/.programs/devbin_settings.properties and
+ * Persists user-configured settings to <files_dir>/home/.config/devbin/devbin_settings.properties and
  * exposes them to ToolchainProcessBuilder, GradleToolchainManager, and the IDE Settings UI.
  */
 public final class ToolchainSettingsManager {
@@ -110,8 +110,7 @@ public final class ToolchainSettingsManager {
 
     public File resolveSettingsFile(File filesOrAnyDir) {
         File appFilesDir = RuntimeTempManager.resolveAppFilesDir(filesOrAnyDir);
-        File programsDir = new File(new File(appFilesDir, "home"), RuntimeTempManager.PROGRAMS_HOME_DIR_NAME);
-        return new File(programsDir, SETTINGS_FILE_NAME);
+        return new File(new File(appFilesDir, "home/.config/devbin"), SETTINGS_FILE_NAME);
     }
 
     public synchronized ToolchainSettings load(File filesOrAnyDir) {
@@ -146,8 +145,8 @@ public final class ToolchainSettingsManager {
         if (settings == null) return;
         cachedSettings = settings;
         try {
-            File programsRoot = RuntimeTempManager.ensureProgramsHomeRoot(filesOrAnyDir);
-            File settingsFile = new File(programsRoot, SETTINGS_FILE_NAME);
+            File settingsFile = resolveSettingsFile(filesOrAnyDir);
+            settingsFile.getParentFile().mkdirs();
             Properties props = new Properties();
             props.setProperty("gradle.daemon", Boolean.toString(settings.gradleDaemonEnabled));
             props.setProperty("gradle.buildCache", Boolean.toString(settings.gradleBuildCacheEnabled));

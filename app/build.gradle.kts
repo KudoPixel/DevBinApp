@@ -17,7 +17,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.applet.xdwhhw"
-    minSdk = 24
+    minSdk = 29
     targetSdk = 28
     versionCode = 1
     versionName = "1.0"
@@ -110,6 +110,8 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(libs.android.apksig)
+  implementation("com.github.DevAlisina:librealexe:v1.0.0")
+  implementation("org.bouncycastle:bcpg-jdk18on:1.80")
   implementation(libs.commons.compress)
   implementation(libs.tukaani.xz)
   implementation(platform(libs.androidx.compose.bom))

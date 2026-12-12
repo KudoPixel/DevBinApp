@@ -84,6 +84,7 @@ jobs:
           path: ${{ steps.apk.outputs.apk_name }}
 
       - name: Publish to GitHub Releases
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -97,7 +98,7 @@ jobs:
 
           **Build Details**
           - **Variant:** Signed Debug APK (`:app:assembleDebug`)
-          - **Environment:** Gradle 9.3.1 • JDK 21 (Temurin) • Android SDK 36 (Min SDK 24)
+          - **Environment:** Gradle 9.3.1 • JDK 21 (Temurin) • Android SDK 36 (Min SDK 29)
           - **Signature:** Signed with Android Debug Keystore
           EOF
 

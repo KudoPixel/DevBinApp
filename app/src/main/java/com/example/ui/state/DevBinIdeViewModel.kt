@@ -152,7 +152,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 openFileFromTerminalCommand(requestedPath)
             }
         }
-        if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isArm64Architecture()) {
+        if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isSupportedArchitecture()) {
             installOpenJdk25Toolchain(openSheet = false)
         }
         if (!com.example.core.zsh.ZshManager.isCurlInstalled(filesDir)) {
@@ -536,7 +536,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 val sdkManager = com.example.core.toolchain.android.AndroidSdkAndAapt2Manager.getInstance()
 
                 if (!openJdkManager.isJdkInstalled(filesDir)) {
-                    val jdkOk = openJdkManager.installOpenJdk25(filesDir, null, liveLogCallback)
+                    val jdkOk = openJdkManager.installOpenJdk25(filesDir, liveLogCallback)
                     if (!jdkOk) {
                         withContext(Dispatchers.Main) {
                             isBuildRunning = false
@@ -657,7 +657,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun installOpenJdk25Toolchain(downloadUrl: String? = null, openSheet: Boolean = true) {
+    fun installOpenJdk25Toolchain(openSheet: Boolean = true) {
         if (isOpenJdk25Installing) return
         isOpenJdk25Installing = true
         ZshManager.currentTerminalViewMode = 0
@@ -668,7 +668,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Downloading & Installing OpenJDK 25.0.5 (ARM64) ==="
+                "=== [Package Manager] Downloading & Installing OpenJDK 25 ==="
             )
         )
         syncState(computeCompletions = false, forceCompletions = false)
@@ -685,15 +685,14 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             val success = OpenJdk25ToolchainManager.getInstance().installOpenJdk25(
                 filesDir,
-                downloadUrl,
                 logCallback
             )
             withContext(Dispatchers.Main) {
                 isOpenJdk25Installing = false
                 transientBanner = if (success) {
-                    "OpenJDK 25.0.5 (ARM64) installed successfully!"
+                    "OpenJDK 25 installed successfully!"
                 } else {
-                    "Failed to install OpenJDK 25.0.5. Check Build Log."
+                    "Failed to install OpenJDK 25. Check Build Log."
                 }
                 syncState(computeCompletions = false, forceCompletions = false)
             }
@@ -711,13 +710,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Uninstalling OpenJDK 25.0.5 ==="
+                "=== [Package Manager] Uninstalling OpenJDK 25 ==="
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
             val removed = OpenJdk25ToolchainManager.getInstance().uninstallOpenJdk25(filesDir, logCallback)
             withContext(Dispatchers.Main) {
-                transientBanner = if (removed) "OpenJDK 25.0.5 removed" else "Failed to remove OpenJDK 25.0.5"
+                transientBanner = if (removed) "OpenJDK 25 removed" else "Failed to remove OpenJDK 25"
                 syncState(computeCompletions = false, forceCompletions = false)
             }
         }
@@ -788,7 +787,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 appendToBuildLog(
                     TerminalLogEntry(
                         if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
-                        if (removed) "[zsh] Uninstalled Zsh 5.9.2 from tools/zsh" else "[zsh] Failed to uninstall Zsh 5.9.2"
+                        if (removed) "[zsh] Uninstalled Zsh from Lumina" else "[zsh] Failed to uninstall Zsh 5.9.2"
                     )
                 )
                 transientBanner = if (removed) "Zsh 5.9.2 removed" else "Failed to remove Zsh 5.9.2"
@@ -808,7 +807,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Downloading & Installing cURL 8.23.0 (ARM64) ==="
+                "=== [Package Manager] Downloading & Installing curl (ARM64) ==="
             )
         )
         syncState(computeCompletions = false, forceCompletions = false)
@@ -837,9 +836,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.Main) {
                     isCurlInstalling = false
                     transientBanner = if (success) {
-                        "cURL 8.23.0 installed successfully!"
+                        "curl installed successfully!"
                     } else {
-                        "Failed to install cURL 8.23.0. Check Build Log."
+                        "Failed to install curl. Check Build Log."
                     }
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
@@ -853,7 +852,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Uninstalling cURL 8.23.0 ==="
+                "=== [Package Manager] Uninstalling curl ==="
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
@@ -862,10 +861,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 appendToBuildLog(
                     TerminalLogEntry(
                         if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
-                        if (removed) "[curl] Uninstalled cURL 8.23.0 from tools/curl" else "[curl] Failed to uninstall cURL 8.23.0"
+                        if (removed) "[curl] Uninstalled curl from Lumina" else "[curl] Failed to uninstall curl"
                     )
                 )
-                transientBanner = if (removed) "cURL 8.23.0 removed" else "Failed to remove cURL 8.23.0"
+                transientBanner = if (removed) "curl removed" else "Failed to remove curl"
                 syncState(computeCompletions = false, forceCompletions = false)
             }
         }
@@ -882,7 +881,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Downloading & Installing Git 2.56.0 (ARM64) ==="
+                "=== [Package Manager] Downloading & Installing Git (ARM64) ==="
             )
         )
         syncState(computeCompletions = false, forceCompletions = false)
@@ -911,9 +910,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.Main) {
                     isGitInstalling = false
                     transientBanner = if (success) {
-                        "Git 2.56.0 installed successfully!"
+                        "Git installed successfully!"
                     } else {
-                        "Failed to install Git 2.56.0. Check Build Log."
+                        "Failed to install Git. Check Build Log."
                     }
                     syncState(computeCompletions = false, forceCompletions = false)
                 }
@@ -927,7 +926,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         appendToBuildLog(
             TerminalLogEntry(
                 TerminalLogEntry.LineKind.COMMAND,
-                "=== [Package Manager] Uninstalling Git 2.56.0 ==="
+                "=== [Package Manager] Uninstalling Git ==="
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
@@ -936,10 +935,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 appendToBuildLog(
                     TerminalLogEntry(
                         if (removed) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
-                        if (removed) "[git] Uninstalled Git 2.56.0 from tools/git" else "[git] Failed to uninstall Git 2.56.0"
+                        if (removed) "[git] Uninstalled Git from Lumina" else "[git] Failed to uninstall Git"
                     )
                 )
-                transientBanner = if (removed) "Git 2.56.0 removed" else "Failed to remove Git 2.56.0"
+                transientBanner = if (removed) "Git removed" else "Failed to remove Git"
                 syncState(computeCompletions = false, forceCompletions = false)
             }
         }
@@ -1104,7 +1103,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch(Dispatchers.IO) {
             if (!jdkManager.isJdkInstalled(filesDir)) {
-                jdkManager.installOpenJdk25(filesDir, null, logCallback)
+                jdkManager.installOpenJdk25(filesDir, logCallback)
             }
             val sdkOk = sdkManager.downloadAndExtractAndroidSdk(filesDir, logCallback)
             val packagesOk = if (sdkOk) sdkManager.installSdkPackages(filesDir, logCallback) else false
@@ -1373,9 +1372,9 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
                 if ((trimmed.startsWith("java") || trimmed.startsWith("javac") || trimmed.startsWith("jar") || trimmed.startsWith("jshell"))
                         && !openJdkManager.isJdkInstalled(filesDir)) {
-                    val installed = openJdkManager.installOpenJdk25(filesDir, null, logCallback)
+                    val installed = openJdkManager.installOpenJdk25(filesDir, logCallback)
                     if (!installed) {
-                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': OpenJDK 25.0.5 installation failed.")
+                        val failEntry = TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "Cannot execute '$trimmed': OpenJDK 25 installation failed.")
                         withContext(Dispatchers.Main) {
                             buildLogs = buildLogs + failEntry
                             buildTranscript = buildTranscript + "\n" + failEntry.text
@@ -1503,7 +1502,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                     customEnv["PREFIX"] = virtualPrefix.absolutePath
                     customEnv["TERMUX_PREFIX"] = virtualPrefix.absolutePath
                     customEnv["JAVA_HOME"] = virtualJvm.absolutePath
-                    customEnv["PATH"] = virtualJvmBin.absolutePath + ":" + virtualBin.absolutePath
+                    customEnv["PATH"] = virtualJvmBin.absolutePath + ":" + virtualBin.absolutePath + ":/system/bin"
                     customEnv["LD_LIBRARY_PATH"] = nativeDir.absolutePath + ":" + virtualLib.absolutePath + ":" + File(virtualJvm, "lib").absolutePath + ":" + File(virtualJvm, "lib/server").absolutePath
                 }
 

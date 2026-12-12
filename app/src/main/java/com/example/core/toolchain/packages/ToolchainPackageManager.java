@@ -1,353 +1,98 @@
 package com.example.core.toolchain.packages;
 
 import com.example.core.toolchain.RuntimeTempManager;
-
+import com.example.core.toolchain.ToolchainProcessBuilder;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Industry-standard, modular Toolchain Package Manager responsible for:
- * <ol>
- *     <li>Querying the Lumina Manifest at download request time ({@link PackageManifestClient}).</li>
- *     <li>Downloading archives with HTTP Range resume and redirect following ({@link ResumablePackageDownloader}).</li>
- *     <li>Inspecting archives for wrapper folders and extracting only the main contents into
- *         {@code <files_dir>/tools/<id>/} ({@link TarGzArchiveExtractor}).</li>
- *     <li>Persisting installed package metadata to a JSON registry file ({@link InstalledPackageRegistry}).</li>
- *     <li>Resolving {@code PATH} and {@code LD_LIBRARY_PATH} entries for every installed package ({@link PackagePathResolver}).</li>
- * </ol>
- */
+/** Serializes Lumina package transactions and delegates dependency resolution to Pacman. */
 public final class ToolchainPackageManager {
-
     public static final String TOOL_GIT = "git";
     public static final String TOOL_CURL = "curl";
-    public static final String TOOL_OPENJDK = "openjdk";
+    public static final String TOOL_OPENJDK = "openjdk-25";
     public static final String TOOL_ZSH = "zsh";
-    public static final String TOOL_AAPT2 = "aapt2";
+    public static final String TOOL_AAPT2 = "android-build-tools";
+    private static final ToolchainPackageManager INSTANCE = new ToolchainPackageManager();
+    private ToolchainPackageManager() {}
+    public static ToolchainPackageManager getInstance() { return INSTANCE; }
+    public interface PackageInstallListener { void onStatus(String message); }
 
-    public interface PackageInstallListener {
-        void onStatus(String message);
-    }
-
-    private static volatile ToolchainPackageManager sInstance;
-
-    private final PackageManifestClient manifestClient;
-    private final ResumablePackageDownloader downloader;
-    private final TarGzArchiveExtractor extractor;
-    private final InstalledPackageRegistry registry;
-    private final PackagePathResolver pathResolver;
-    private final ConcurrentHashMap<String, Object> toolLocks = new ConcurrentHashMap<>();
-
-    private ToolchainPackageManager() {
-        this.manifestClient = new PackageManifestClient();
-        this.downloader = new ResumablePackageDownloader();
-        this.extractor = new TarGzArchiveExtractor();
-        this.registry = new InstalledPackageRegistry();
-        this.pathResolver = new PackagePathResolver();
-    }
-
-    public static ToolchainPackageManager getInstance() {
-        if (sInstance == null) {
-            synchronized (ToolchainPackageManager.class) {
-                if (sInstance == null) {
-                    sInstance = new ToolchainPackageManager();
-                }
-            }
+    public synchronized InstalledPackageRecord installPackage(File filesDir, String name, PackageInstallListener listener) throws IOException {
+        validateName(name);
+        LuminaBootstrap.ensureInstalled(filesDir, listener);
+        run(filesDir, listener, "-Syu", "--needed", "--noconfirm", name);
+        for (String line : run(filesDir, null, "-Q", name).split("\\r?\\n")) {
+            String[] fields = line.trim().split("\\s+", 2);
+            if (fields.length == 2 && name.equals(fields[0])) return new InstalledPackageRecord(fields[0], fields[1]);
         }
-        return sInstance;
+        throw new IOException("Invalid package query: " + name);
     }
 
-    public PackageManifestClient getManifestClient() {
-        return manifestClient;
-    }
-
-    public ResumablePackageDownloader getDownloader() {
-        return downloader;
-    }
-
-    public TarGzArchiveExtractor getExtractor() {
-        return extractor;
-    }
-
-    public InstalledPackageRegistry getRegistry() {
-        return registry;
-    }
-
-    public PackagePathResolver getPathResolver() {
-        return pathResolver;
-    }
-
-    /**
-     * Returns the root {@code <files_dir>/tools} directory.
-     */
-    public File getToolsRootDir(File filesDir) {
-        File toolsDir = new File(filesDir, "tools");
-        if (!toolsDir.exists()) {
-            toolsDir.mkdirs();
-        }
-        return toolsDir;
-    }
-
-    /**
-     * Returns the canonical installation directory for a tool by its manifest ID:
-     * {@code <files_dir>/tools/<id>}.
-     */
-    public File getToolInstallDir(File filesDir, String toolId) {
-        String normalizedId = normalizeToolId(toolId);
-        return new File(getToolsRootDir(filesDir), normalizedId);
-    }
-
-    /**
-     * Downloads (with automatic resume on interruption), inspects, extracts flattened into
-     * {@code <files_dir>/tools/<id>/}, and registers the package in {@code installed_packages.json}.
-     */
-    public InstalledPackageRecord installPackage(
-            File filesDir,
-            String toolId,
-            PackageInstallListener listener
-    ) throws IOException {
-        String normalizedId = normalizeToolId(toolId);
-        Object lock = toolLocks.computeIfAbsent(normalizedId, k -> new Object());
-
-        synchronized (lock) {
-            notifyListener(listener, "Checking Lumina manifest for package '" + normalizedId + "'...");
-            PackageManifest manifest = manifestClient.fetchManifest(filesDir);
-            ToolPackageSpec spec = manifest.findToolById(normalizedId);
-            if (spec == null) {
-                spec = manifestClient.resolveToolSpec(filesDir, normalizedId);
-            }
-
-            notifyListener(listener, String.format(
-                    "Resolved %s v%s (%s) from manifest (v%d)",
-                    spec.getName(), spec.getVersion(), spec.getFilename(), manifest.getManifestVersion()));
-
-            // 1. Download archive with redirect following and Range resume support
-            File archiveFile = downloader.downloadArchiveResumable(
-                    filesDir,
-                    spec.getDownloadUrl(),
-                    spec.getFilename(),
-                    (msg, downloaded, total) -> notifyListener(listener, msg)
-            );
-
-            // 2. Inspect & extract into a temporary staging folder first for atomic installation
-            File runtimeTmp = RuntimeTempManager.ensureRuntimeTempDir(filesDir);
-            File stagingDir = new File(runtimeTmp, "pkg-stage-" + normalizedId + "-" + System.currentTimeMillis());
-            if (stagingDir.exists()) {
-                deleteRecursively(stagingDir);
-            }
-            stagingDir.mkdirs();
-
-            try {
-                extractor.extractFlattened(
-                        archiveFile,
-                        stagingDir,
-                        msg -> notifyListener(listener, msg)
-                );
-            } catch (Exception extractError) {
-                // If the archive was corrupted, delete it so the next attempt performs a clean download
-                deleteRecursively(stagingDir);
-                downloader.invalidateArchive(filesDir, spec.getFilename());
-                throw new IOException("Archive extraction failed for " + spec.getFilename()
-                        + " (corrupt archive removed): " + extractError.getMessage(), extractError);
-            }
-
-            // 3. Promote staging directory atomically into <files_dir>/tools/<id>
-            File targetInstallDir = getToolInstallDir(filesDir, normalizedId);
-            File backupDir = null;
-            if (targetInstallDir.exists()) {
-                backupDir = new File(getToolsRootDir(filesDir), normalizedId + "-backup-" + System.currentTimeMillis());
-                if (!targetInstallDir.renameTo(backupDir)) {
-                    deleteRecursively(targetInstallDir);
-                }
-            }
-
-            if (!stagingDir.renameTo(targetInstallDir)) {
-                targetInstallDir.mkdirs();
-                copyDirectoryRecursively(stagingDir, targetInstallDir);
-                deleteRecursively(stagingDir);
-            }
-
-            if (backupDir != null && backupDir.exists()) {
-                deleteRecursively(backupDir);
-            }
-
-            // Ensure executable permissions on the final installed directory
-            extractor.ensureExecutablePermissionsRecursively(targetInstallDir);
-
-            // Clean up downloaded archive once successfully extracted
-            downloader.invalidateArchive(filesDir, spec.getFilename());
-
-            // 4. Resolve PATH entry and record in installed_packages.json
-            File resolvedPathDir = pathResolver.resolvePathDirectory(normalizedId, targetInstallDir);
-            InstalledPackageRecord record = new InstalledPackageRecord(
-                    spec.getId(),
-                    spec.getName(),
-                    spec.getVersion(),
-                    spec.getFilename(),
-                    spec.getDownloadUrl(),
-                    targetInstallDir.getAbsolutePath(),
-                    resolvedPathDir != null ? resolvedPathDir.getAbsolutePath() : targetInstallDir.getAbsolutePath(),
-                    System.currentTimeMillis(),
-                    manifest.getManifestVersion()
-            );
-            registry.recordInstalledPackage(filesDir, record);
-
-            notifyListener(listener, String.format(
-                    "Installed %s v%s into %s (PATH += %s)",
-                    record.getName(),
-                    record.getVersion(),
-                    targetInstallDir.getAbsolutePath(),
-                    record.getPathEntry()));
-
-            return record;
-        }
-    }
-
-    /**
-     * Uninstalls a tool package by deleting its installation directory, invalidating any cached
-     * download archive, and removing its record from {@code installed_packages.json}.
-     */
-    public boolean uninstallPackage(File filesDir, String toolId) {
-        String normalizedId = normalizeToolId(toolId);
-        Object lock = toolLocks.computeIfAbsent(normalizedId, k -> new Object());
-        synchronized (lock) {
-            File targetInstallDir = getToolInstallDir(filesDir, normalizedId);
-            if (targetInstallDir.exists()) {
-                deleteRecursively(targetInstallDir);
-            }
-            InstalledPackageRecord existing = registry.getInstalledPackage(filesDir, normalizedId);
-            if (existing != null && existing.getFilename() != null && !existing.getFilename().isEmpty()) {
-                downloader.invalidateArchive(filesDir, existing.getFilename());
-            }
-            registry.removeInstalledPackage(filesDir, normalizedId);
-            return !targetInstallDir.exists();
-        }
-    }
-
-    /**
-     * Synchronizes existing on-disk tool installations in {@code <files_dir>/tools/<id>} with
-     * {@code installed_packages.json} and returns all active {@code PATH} entries for installed packages.
-     */
-    public List<String> getResolvedPathEntries(File filesDir) {
-        Set<String> pathEntries = new LinkedHashSet<>();
-
-        // 1. Include all packages registered in installed_packages.json
-        List<InstalledPackageRecord> installed = registry.getInstalledPackages(filesDir);
-        for (InstalledPackageRecord record : installed) {
-            File installDir = new File(record.getInstallDir());
-            if (installDir.exists() && installDir.isDirectory()) {
-                File resolved = pathResolver.resolvePathDirectory(record.getId(), installDir);
-                if (resolved != null) {
-                    pathEntries.add(resolved.getAbsolutePath());
-                }
-            }
-        }
-
-        // 2. Also scan <files_dir>/tools/<id> for known or newly extracted tool directories
-        String[] standardTools = new String[]{TOOL_GIT, TOOL_CURL, TOOL_OPENJDK, TOOL_ZSH, TOOL_AAPT2};
-        for (String toolId : standardTools) {
-            File toolDir = getToolInstallDir(filesDir, toolId);
-            File resolved = pathResolver.resolvePathDirectory(toolId, toolDir);
-            if (resolved != null) {
-                pathEntries.add(resolved.getAbsolutePath());
-            }
-        }
-
-        return new ArrayList<>(pathEntries);
-    }
-
-    /**
-     * Returns all {@code LD_LIBRARY_PATH} entries for installed packages.
-     */
-    public List<String> getResolvedLibraryPathEntries(File filesDir) {
-        Set<String> libEntries = new LinkedHashSet<>();
-        List<InstalledPackageRecord> installed = registry.getInstalledPackages(filesDir);
-        for (InstalledPackageRecord record : installed) {
-            File installDir = new File(record.getInstallDir());
-            for (File libDir : pathResolver.resolveLibraryDirectories(record.getId(), installDir)) {
-                libEntries.add(libDir.getAbsolutePath());
-            }
-        }
-
-        String[] standardTools = new String[]{TOOL_OPENJDK, TOOL_ZSH};
-        for (String toolId : standardTools) {
-            File toolDir = getToolInstallDir(filesDir, toolId);
-            for (File libDir : pathResolver.resolveLibraryDirectories(toolId, toolDir)) {
-                libEntries.add(libDir.getAbsolutePath());
-            }
-        }
-        return new ArrayList<>(libEntries);
-    }
-
-    private static String normalizeToolId(String toolId) {
-        if (toolId == null || toolId.trim().isEmpty()) {
-            throw new IllegalArgumentException("toolId cannot be null or empty");
-        }
-        return toolId.trim().toLowerCase(Locale.US);
-    }
-
-    private static void notifyListener(PackageInstallListener listener, String message) {
-        if (listener != null && message != null) {
-            listener.onStatus(message);
-        }
-    }
-
-    private static void deleteRecursively(File target) {
-        if (target == null) return;
+    public synchronized boolean uninstallPackage(File filesDir, String name) {
+        validateName(name);
+        if (!isInstalled(filesDir, name)) return true;
         try {
-            if (Files.isSymbolicLink(target.toPath())) {
-                Files.deleteIfExists(target.toPath());
-                return;
-            }
-        } catch (Exception ignored) {
+            run(filesDir, null, "-R", "--noconfirm", name);
+            return !isInstalled(filesDir, name);
+        } catch (IOException e) {
+            return false;
         }
-        if (!target.exists()) return;
-        if (target.isDirectory()) {
-            File[] children = target.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    deleteRecursively(child);
-                }
-            }
-        }
-        target.delete();
     }
 
-    private static void copyDirectoryRecursively(File src, File dst) throws IOException {
-        if (Files.isSymbolicLink(src.toPath())) {
-            try {
-                String linkTarget = android.system.Os.readlink(src.getAbsolutePath());
-                Files.deleteIfExists(dst.toPath());
-                android.system.Os.symlink(linkTarget, dst.getAbsolutePath());
-                return;
-            } catch (Exception ignored) {
-            }
-        }
-        if (src.isDirectory()) {
-            if (!dst.exists()) {
-                dst.mkdirs();
-            }
-            File[] children = src.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    copyDirectoryRecursively(child, new File(dst, child.getName()));
+    public boolean isInstalled(File filesDir, String name) {
+        validateName(name);
+        File local = new File(ToolchainProcessBuilder.luminaRoot(filesDir), "var/lib/pacman/local");
+        File[] entries = local.listFiles();
+        if (entries == null) return false;
+        for (File entry : entries) {
+            File desc = new File(entry, "desc");
+            if (!entry.getName().startsWith(name + "-") || !desc.isFile()) continue;
+            try (BufferedReader reader = new BufferedReader(new java.io.FileReader(desc))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if ("%NAME%".equals(line)) {
+                        if (name.equals(reader.readLine())) return true;
+                        break;
+                    }
                 }
+            } catch (IOException ignored) {}
+        }
+        return false;
+    }
+
+    private static void validateName(String name) {
+        if (name == null || !name.matches("[a-z0-9][a-z0-9+_.-]*")) throw new IllegalArgumentException("Invalid package name");
+    }
+
+    private String run(File filesDir, PackageInstallListener listener, String... args) throws IOException {
+        File prefix = ToolchainProcessBuilder.luminaRoot(filesDir);
+        List<String> command = new ArrayList<>();
+        command.add(new File(prefix, "bin/pacman").getAbsolutePath());
+        command.addAll(Arrays.asList(args));
+        Process process = ToolchainProcessBuilder.create(RuntimeTempManager.ensureProcessHome(filesDir), command)
+                .redirectErrorStream(true).start();
+        process.getOutputStream().close();
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line).append('\n');
+                if (listener != null) listener.onStatus(line);
             }
-        } else if (src.isFile()) {
-            File parent = dst.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
-            Files.copy(src.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            if (src.canExecute()) {
-                dst.setExecutable(true, false);
-            }
+            int code = process.waitFor();
+            if (code != 0) throw new IOException("Pacman exited with " + code + ": " + output);
+            return output.toString();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Package operation interrupted", e);
+        } finally {
+            if (process.isAlive()) process.destroy();
         }
     }
 }
