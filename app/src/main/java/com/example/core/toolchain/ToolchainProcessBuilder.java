@@ -18,7 +18,7 @@ import java.util.Set;
  * ProcessBuilder through this central class so that:
  * 1. Temporary directory is always <files_dir>/.temp (never in cacheDir).
  * 2. User home is <files_dir>/home and per-program homes are inside <files_dir>/home/.programs/<program>.
- * 3. PATH and LD_LIBRARY_PATH are managed from a single central source of truth.
+ * 3. PATH, LD_LIBRARY_PATH and default LD_PRELOAD are managed centrally.
  * 4. All global environment variables and JVM system property flags are automatically injected.
  */
 import com.example.core.toolchain.packages.ToolchainPackageManager;
@@ -33,6 +33,14 @@ public final class ToolchainProcessBuilder {
     public static final String GRADLE_REL_PATH = "gradle/gradle-9.8.2";
     public static final String ANDROID_SDK_DIR_NAME = "android-sdk";
     public static final String AAPT2_DIR_NAME = ToolchainPackageManager.TOOL_AAPT2;
+
+    private static final String REALEXE_LIBRARY_NAME = "librealexe.so";
+    private static volatile File nativeLibraryDirectory;
+
+    /** Registers the ABI-specific native library directory of the installed application. */
+    public static void initializeNativeLibraryDirectory(String directory) {
+        nativeLibraryDirectory = directory == null || directory.isEmpty() ? null : new File(directory);
+    }
 
     private ToolchainProcessBuilder() {
         // Utility class
@@ -310,6 +318,10 @@ public final class ToolchainProcessBuilder {
         env.put("ANDROID_USER_HOME", androidUserHome.getAbsolutePath());
         env.put("PATH", buildCentralPath(appFilesDir));
         env.put("LD_LIBRARY_PATH", buildCentralLdLibraryPath(appFilesDir));
+        File nativeDir = nativeLibraryDirectory;
+        if (nativeDir != null) {
+            env.put("LD_PRELOAD", new File(nativeDir, REALEXE_LIBRARY_NAME).getAbsolutePath());
+        }
 
         if (customOverrides != null && !customOverrides.isEmpty()) {
             for (Map.Entry<String, String> entry : customOverrides.entrySet()) {

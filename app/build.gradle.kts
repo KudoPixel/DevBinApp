@@ -72,6 +72,11 @@ android {
     compose = true
     buildConfig = true
   }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
   androidResources {
     noCompress += "apk"
     noCompress += "jar"
