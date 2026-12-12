@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  toolchain-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Lumina toolchain packages
+        run: python3 validation/lumina_packages.py
+      - name: Upload toolchain package manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumina-toolchain-packages
+          path: lumina-toolchain.json
   runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -22,10 +34,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-      - name: Install Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36.1'
+          log-accepted-android-sdk-licenses: false
+      - name: Check Android SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager 'platforms;android-36.1'
+          command -v sdkmanager
+          test -f "$ANDROID_HOME/platforms/android-36.1/android.jar"
       - name: Prepare debug signing
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -54,7 +71,7 @@ jobs:
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            set -e
+            set -eo pipefail
             test "$(adb shell getenforce | tr -d '\r')" = Enforcing
             adb install -t app/build/outputs/apk/debug/app-debug.apk
             adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
