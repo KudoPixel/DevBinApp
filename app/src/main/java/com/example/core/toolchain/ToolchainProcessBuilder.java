@@ -22,6 +22,7 @@ import java.util.Set;
  * 4. All global environment variables and JVM system property flags are automatically injected.
  */
 import com.example.core.toolchain.packages.ToolchainPackageManager;
+import com.example.core.toolchain.packages.LuminaPackageManager;
 
 public final class ToolchainProcessBuilder {
 
@@ -39,24 +40,10 @@ public final class ToolchainProcessBuilder {
     }
 
     /**
-     * Resolves the effective OpenJDK installation home directory, preferring {@code <files_dir>/tools/openjdk}
-     * (flattened contents) while supporting nested {@code jdk/} or legacy {@code openjdk-25/jdk}.
+     * Resolves the OpenJDK home in the Lumina installation root.
      */
     public static File resolveJavaHomeDir(File appFilesDir) {
-        File toolsDir = new File(appFilesDir, TOOLS_DIR_NAME);
-        File primaryDir = new File(toolsDir, ToolchainPackageManager.TOOL_OPENJDK);
-        if (new File(primaryDir, "bin/java").exists()) {
-            return primaryDir;
-        }
-        File nestedJdk = new File(primaryDir, "jdk");
-        if (new File(nestedJdk, "bin/java").exists()) {
-            return nestedJdk;
-        }
-        File legacyJdk = new File(toolsDir, "openjdk-25/jdk");
-        if (new File(legacyJdk, "bin/java").exists()) {
-            return legacyJdk;
-        }
-        return primaryDir;
+        return LuminaPackageManager.toolDirectory(appFilesDir, ToolchainPackageManager.TOOL_OPENJDK);
     }
 
     /**
@@ -92,19 +79,10 @@ public final class ToolchainProcessBuilder {
     }
 
     /**
-     * Resolves the effective AAPT2 installation directory, preferring {@code <files_dir>/tools/aapt2}.
+     * Resolves the Android build tools binary directory.
      */
     public static File resolveAapt2Dir(File appFilesDir) {
-        File toolsDir = new File(appFilesDir, TOOLS_DIR_NAME);
-        File primaryAapt2 = new File(toolsDir, ToolchainPackageManager.TOOL_AAPT2);
-        if (primaryAapt2.exists()) {
-            return primaryAapt2;
-        }
-        File legacyAapt2 = new File(toolsDir, "aapt2-arm64-android");
-        if (legacyAapt2.exists()) {
-            return legacyAapt2;
-        }
-        return primaryAapt2;
+        return LuminaPackageManager.toolDirectory(appFilesDir, ToolchainPackageManager.TOOL_AAPT2);
     }
 
     /**
@@ -145,6 +123,7 @@ public final class ToolchainProcessBuilder {
         entries.add(zshBinDir.getAbsolutePath());
         entries.add(jdkBinDir.getAbsolutePath());
         entries.add(gradleBinDir.getAbsolutePath());
+        if (aapt2Dir != null) entries.add(aapt2Dir.getAbsolutePath());
         entries.add(cmdlineToolsBinDir.getAbsolutePath());
         entries.add(platformToolsDir.getAbsolutePath());
         entries.add(buildToolsDir.getAbsolutePath());

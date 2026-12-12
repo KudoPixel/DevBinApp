@@ -42,6 +42,7 @@ public final class ToolchainPackageManager {
     private final TarGzArchiveExtractor extractor;
     private final InstalledPackageRegistry registry;
     private final PackagePathResolver pathResolver;
+    private final LuminaPackageManager lumina;
     private final ConcurrentHashMap<String, Object> toolLocks = new ConcurrentHashMap<>();
 
     private ToolchainPackageManager() {
@@ -50,6 +51,7 @@ public final class ToolchainPackageManager {
         this.extractor = new TarGzArchiveExtractor();
         this.registry = new InstalledPackageRegistry();
         this.pathResolver = new PackagePathResolver();
+        this.lumina = new LuminaPackageManager(downloader, registry);
     }
 
     public static ToolchainPackageManager getInstance() {
@@ -100,6 +102,7 @@ public final class ToolchainPackageManager {
      */
     public File getToolInstallDir(File filesDir, String toolId) {
         String normalizedId = normalizeToolId(toolId);
+        if (LuminaPackageManager.supports(normalizedId)) return LuminaPackageManager.toolDirectory(filesDir, normalizedId);
         return new File(getToolsRootDir(filesDir), normalizedId);
     }
 
@@ -116,6 +119,10 @@ public final class ToolchainPackageManager {
         Object lock = toolLocks.computeIfAbsent(normalizedId, k -> new Object());
 
         synchronized (lock) {
+            if (LuminaPackageManager.supports(normalizedId)) return lumina.install(filesDir, normalizedId, listener);
+            if (!"aarch64".equals(LuminaPackageManager.architecture())) {
+                throw new IOException("No compatible package for " + normalizedId + " on " + LuminaPackageManager.architecture());
+            }
             notifyListener(listener, "Checking Lumina manifest for package '" + normalizedId + "'...");
             PackageManifest manifest = manifestClient.fetchManifest(filesDir);
             ToolPackageSpec spec = manifest.findToolById(normalizedId);
@@ -217,6 +224,7 @@ public final class ToolchainPackageManager {
         String normalizedId = normalizeToolId(toolId);
         Object lock = toolLocks.computeIfAbsent(normalizedId, k -> new Object());
         synchronized (lock) {
+            if (LuminaPackageManager.supports(normalizedId)) return lumina.uninstall(filesDir, normalizedId);
             File targetInstallDir = getToolInstallDir(filesDir, normalizedId);
             if (targetInstallDir.exists()) {
                 deleteRecursively(targetInstallDir);
@@ -236,6 +244,8 @@ public final class ToolchainPackageManager {
      */
     public List<String> getResolvedPathEntries(File filesDir) {
         Set<String> pathEntries = new LinkedHashSet<>();
+        File luminaBin = new File(LuminaPackageManager.root(filesDir), "bin");
+        if (luminaBin.isDirectory()) pathEntries.add(luminaBin.getAbsolutePath());
 
         // 1. Include all packages registered in installed_packages.json
         List<InstalledPackageRecord> installed = registry.getInstalledPackages(filesDir);
@@ -267,6 +277,8 @@ public final class ToolchainPackageManager {
      */
     public List<String> getResolvedLibraryPathEntries(File filesDir) {
         Set<String> libEntries = new LinkedHashSet<>();
+        File luminaLib = new File(LuminaPackageManager.root(filesDir), "lib");
+        if (luminaLib.isDirectory()) libEntries.add(luminaLib.getAbsolutePath());
         List<InstalledPackageRecord> installed = registry.getInstalledPackages(filesDir);
         for (InstalledPackageRecord record : installed) {
             File installDir = new File(record.getInstallDir());

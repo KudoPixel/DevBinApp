@@ -6,6 +6,7 @@ import com.example.core.buildchain.engine.LiveBuildLogCallback;
 import com.example.core.toolchain.RuntimeTempManager;
 import com.example.core.toolchain.ToolchainProcessBuilder;
 import com.example.core.toolchain.packages.InstalledPackageRecord;
+import com.example.core.toolchain.packages.LuminaPackageManager;
 import com.example.core.toolchain.packages.ToolchainPackageManager;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -121,6 +122,18 @@ public final class OpenJdk25ToolchainManager {
         }
         String arch = System.getProperty("os.arch", "");
         return "aarch64".equalsIgnoreCase(arch) || "arm64".equalsIgnoreCase(arch);
+    }
+
+    public boolean isSupportedArchitecture() {
+        try { LuminaPackageManager.architecture(); return true; }
+        catch (IllegalStateException unsupported) { return false; }
+    }
+
+    private boolean matchesArchitecture(ElfHeaderInfo elf) {
+        String arch = LuminaPackageManager.architecture();
+        int machine = "x86_64".equals(arch) ? 62 : "armv7h".equals(arch) ? 40 : 183;
+        return elf.isValidElf && elf.isLittleEndian && elf.machine == machine
+                && elf.is64Bit == !"armv7h".equals(arch);
     }
 
     public String getPrimaryAbi() {
@@ -284,7 +297,7 @@ public final class OpenJdk25ToolchainManager {
     }
 
     /**
-     * Downloads and installs the full OpenJDK 25.0.5 ARM64 toolchain into <files_dir>/tools/openjdk/
+     * Downloads and installs OpenJDK 25 into the Lumina installation root.
      * via the centralized ToolchainPackageManager (Lumina manifest, resumable download, flattened extraction,
      * and installed_packages.json registration).
      */
@@ -293,17 +306,9 @@ public final class OpenJdk25ToolchainManager {
             String downloadUrl,
             LiveBuildLogCallback logCallback
     ) {
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "=== Installing Full OpenJDK 25.0.5 ARM64 Toolchain ===");
-
-        // 1. Check Hardware Architecture
-        String primaryAbi = getPrimaryAbi();
-        boolean isArm64 = isArm64Architecture();
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT,
-                String.format("[Hardware] Detected ABI: %s | ARM64 Compatible: %s", primaryAbi, isArm64));
-
-        if (!isArm64) {
-            log(logCallback, TerminalLogEntry.LineKind.STDERR,
-                    "ERROR: OpenJDK 25 ARM64 binaries require an ARM64 (aarch64) device. Device reports ABI: " + primaryAbi);
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "Installing OpenJDK 25 for " + getPrimaryAbi());
+        if (!isSupportedArchitecture()) {
+            log(logCallback, TerminalLogEntry.LineKind.STDERR, "Unsupported ABI: " + getPrimaryAbi());
             return false;
         }
 
@@ -332,7 +337,7 @@ public final class OpenJdk25ToolchainManager {
             File javacBin = new File(finalHome, "bin/javac");
             File jvmLib = new File(finalHome, "lib/server/libjvm.so");
 
-            log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[ELF Verification] Checking native 64-bit ARM binaries:");
+            log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[ELF Verification] Checking native binary architecture:");
             ElfHeaderInfo javaElf = inspectElfHeader(javaBin);
             ElfHeaderInfo javacElf = inspectElfHeader(javacBin);
             ElfHeaderInfo jvmElf = inspectElfHeader(jvmLib);
@@ -341,9 +346,9 @@ public final class OpenJdk25ToolchainManager {
             log(logCallback, TerminalLogEntry.LineKind.STDOUT, "  • bin/javac: " + javacElf.summary);
             log(logCallback, TerminalLogEntry.LineKind.STDOUT, "  • lib/server/libjvm.so: " + jvmElf.summary);
 
-            if (!javaElf.isAarch64Elf() || !javacElf.isAarch64Elf() || !jvmElf.isAarch64Elf()) {
+            if (!matchesArchitecture(javaElf) || !matchesArchitecture(javacElf) || !matchesArchitecture(jvmElf)) {
                 log(logCallback, TerminalLogEntry.LineKind.STDERR,
-                        "ERROR: ELF validation failed! Binaries are not valid 64-bit ARM (AArch64) executables.");
+                        "ELF architecture does not match the device.");
                 return false;
             }
 
@@ -369,10 +374,7 @@ public final class OpenJdk25ToolchainManager {
      */
     public synchronized boolean uninstallOpenJdk25(File filesDir, LiveBuildLogCallback logCallback) {
         File jdkDir = getOpenJdk25Directory(filesDir);
-        if (jdkDir.exists()) {
-            deleteRecursive(jdkDir);
-        }
-        ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_OPENJDK);
+        if (!ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_OPENJDK)) return false;
         log(logCallback, TerminalLogEntry.LineKind.STDOUT,
                 "[OpenJDK 25] Uninstalled OpenJDK 25.0.5 from " + jdkDir.getAbsolutePath());
         return !isJdkInstalled(filesDir);
@@ -722,7 +724,7 @@ public final class OpenJdk25ToolchainManager {
 
         log(logCallback, TerminalLogEntry.LineKind.COMMAND, "$ devbin-openjdk25 --validate-all");
         log(logCallback, TerminalLogEntry.LineKind.STDOUT, "=========================================================");
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "  OpenJDK 25.0.5 Automated Validation Test Suite (ARM64) ");
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "  OpenJDK 25 Automated Validation Test Suite ");
         log(logCallback, TerminalLogEntry.LineKind.STDOUT, "=========================================================");
 
         if (!isJdkInstalled(filesDir)) {
@@ -762,7 +764,7 @@ public final class OpenJdk25ToolchainManager {
         File helloJava = new File(testDir, "HelloWorld.java");
         String helloSource = "public class HelloWorld {\n"
                 + "    public static void main(String[] args) {\n"
-                + "        System.out.println(\"Hello from OpenJDK 25.0.5 on Android ARM64!\");\n"
+                + "        System.out.println(\"Hello from OpenJDK 25 on Android!\");\n"
                 + "    }\n"
                 + "}\n";
         try (FileOutputStream fos = new FileOutputStream(helloJava)) {

@@ -152,7 +152,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 openFileFromTerminalCommand(requestedPath)
             }
         }
-        if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isArm64Architecture()) {
+        if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isSupportedArchitecture()) {
             installOpenJdk25Toolchain(openSheet = false)
         }
         if (!com.example.core.zsh.ZshManager.isCurlInstalled(filesDir)) {

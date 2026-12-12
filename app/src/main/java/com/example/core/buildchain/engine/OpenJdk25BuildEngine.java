@@ -40,7 +40,7 @@ public final class OpenJdk25BuildEngine implements IProjectBuildEngine {
 
     @Override
     public boolean isAvailable(BuildContext context) {
-        if (!toolchainManager.isArm64Architecture()) {
+        if (!toolchainManager.isSupportedArchitecture()) {
             return false;
         }
         if (context == null || context.getFilesDir() == null) {

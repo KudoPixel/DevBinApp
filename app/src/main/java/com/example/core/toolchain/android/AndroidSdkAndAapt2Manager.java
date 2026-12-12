@@ -256,11 +256,14 @@ public final class AndroidSdkAndAapt2Manager {
             File aapt2Dir = getAapt2Dir(filesDir);
             aapt2Bin = getAapt2Binary(filesDir);
             if (aapt2Bin != null && aapt2Bin.exists()) {
-                aapt2Bin.setExecutable(true, false);
-                setExecutableRecursive(aapt2Dir);
+                aapt2Bin.setExecutable(true, true);
 
                 List<String> versionCmd = Arrays.asList(aapt2Bin.getAbsolutePath(), "version");
                 GradleToolchainManager.ProcessOutput versionOut = runProcess(versionCmd, aapt2Dir, new HashMap<>(), logCallback);
+                if (versionOut.exitCode != 0) {
+                    log(logCallback, TerminalLogEntry.LineKind.STDERR, "[AAPT2] Version check failed: " + versionOut.stderr);
+                    return false;
+                }
                 log(logCallback, TerminalLogEntry.LineKind.SUCCESS,
                         "[AAPT2] " + record.getName() + " v" + record.getVersion()
                                 + " verified! Output: " + versionOut.stdout.trim());
@@ -291,10 +294,7 @@ public final class AndroidSdkAndAapt2Manager {
 
     public synchronized boolean uninstallAapt2(File filesDir, LiveBuildLogCallback logCallback) {
         File aapt2Dir = getAapt2Dir(filesDir);
-        if (aapt2Dir.exists()) {
-            deleteRecursively(aapt2Dir);
-        }
-        ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_AAPT2);
+        if (!ToolchainPackageManager.getInstance().uninstallPackage(filesDir, ToolchainPackageManager.TOOL_AAPT2)) return false;
         log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[AAPT2] Uninstalled AAPT2 from " + aapt2Dir.getAbsolutePath());
         return !isAapt2Installed(filesDir);
     }
