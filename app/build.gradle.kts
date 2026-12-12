@@ -112,6 +112,7 @@ dependencies {
   implementation(libs.android.apksig)
   implementation("com.github.DevAlisina:librealexe:v1.0.0")
   implementation("org.bouncycastle:bcpg-jdk18on:1.80")
+  implementation("org.bouncycastle:bcutil-jdk18on:1.80")
   implementation(libs.commons.compress)
   implementation(libs.tukaani.xz)
   implementation(platform(libs.androidx.compose.bom))
