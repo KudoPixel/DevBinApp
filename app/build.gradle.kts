@@ -13,12 +13,12 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk { version = release(37) { minorApiLevel = 2 } }
 
   defaultConfig {
     applicationId = "com.aistudio.applet.xdwhhw"
-    minSdk = 29
-    targetSdk = 28
+    minSdk = 28
+    targetSdk = 37
     versionCode = 1
     versionName = "1.0"
 

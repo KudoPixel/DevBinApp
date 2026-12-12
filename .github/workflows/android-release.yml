@@ -35,7 +35,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
+          gradle-version: '9.6.0'
           cache-read-only: false
 
       
@@ -97,7 +97,7 @@ jobs:
 
           **Build Details**
           - **Variant:** Signed Debug APK (`:app:assembleDebug`)
-          - **Environment:** Gradle 9.3.1 • JDK 21 (Temurin) • Android SDK 36 (Min SDK 29)
+          - **Environment:** Gradle 9.6.0 • JDK 21 (Temurin) • Android SDK 37.2 (Target SDK 37, Min SDK 28)
           - **Signature:** Signed with Android Debug Keystore
           EOF
 

@@ -64,6 +64,33 @@ if ! wait_for_boot; then
   wait_for_boot
 fi
 
+ensure_selinux_enforcing() {
+  local mode
+  mode=$(adb shell getenforce | tr -d '\r')
+  if [[ "$mode" == Permissive ]]; then
+    adb root
+    timeout 30 adb wait-for-device
+    adb shell setenforce 1
+    adb unroot
+    timeout 30 adb wait-for-device
+  fi
+  mode=$(adb shell getenforce | tr -d '\r')
+  echo "SELinux: $mode"
+  if [[ "$mode" != Enforcing ]]; then
+    echo "SELinux must be enforcing" >&2
+    return 1
+  fi
+  local uid
+  uid=$(adb shell id -u | tr -d '\r')
+  if [[ "$uid" == 0 ]]; then
+    adb unroot
+    timeout 30 adb wait-for-device
+    test "$(adb shell id -u | tr -d '\r')" = 2000
+  fi
+}
+
+ensure_selinux_enforcing
+
 if [[ "${1:-validate}" == snapshot ]]; then
   adb shell sync
   result=$(timeout 120 adb emu avd snapshot save default_boot) || result=""
@@ -113,4 +140,5 @@ adb exec-out run-as "$app_id" cat \
 test -s "$RUNNER_TEMP/template-debug.apk"
 "$build_tools/apksigner" verify --verbose "$RUNNER_TEMP/template-debug.apk"
 test "$(package_id "$RUNNER_TEMP/template-debug.apk")" = com.devbin.integration
+ensure_selinux_enforcing
 echo "Verified APK built inside DevBin"
