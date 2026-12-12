@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     name: Build & Publish Signed Debug APK
@@ -32,6 +36,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+          cache-read-only: false
 
       
       - name: Prepare Environment and Restore Debug Keystore
@@ -77,14 +82,8 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK to Workflow Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.apk.outputs.apk_name }}
-          path: ${{ steps.apk.outputs.apk_name }}
-
       - name: Publish to GitHub Releases
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/lumina-v2'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -93,7 +92,7 @@ jobs:
 
           **Project Overview**
           - **App Name:** DevBin
-          - **Package ID:** `com.aistudio.applet.thvcix`
+          - **Package ID:** `com.aistudio.applet.xdwhhw`
           - **Summary:** On-device Android IDE, code editor, and embedded Zsh/BusyBox terminal environment with local JDK, Gradle, and Android SDK toolchain support.
 
           **Build Details**
@@ -102,12 +101,29 @@ jobs:
           - **Signature:** Signed with Android Debug Keystore
           EOF
 
-          # Remove previous rolling release & its tag so new tags do not accumulate
-          gh release delete latest --yes --cleanup-tag || true
-          git push origin --delete latest || true
+          tag=latest
+          flags=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/lumina-v2 ]]; then
+            tag=latest-lumina-v2
+            flags+=(--prerelease --latest=false)
+          fi
 
-          # Create fresh release with the latest signed APK
-          gh release create latest "${{ steps.apk.outputs.apk_name }}" \
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes --cleanup-tag
+          elif git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            git push origin --delete "$tag"
+          fi
+
+          gh release create "$tag" "${{ steps.apk.outputs.apk_name }}" \
             --title "Release Build #${{ github.run_number }}" \
             --notes-file release_notes.md \
-            --target "${{ github.sha }}"
+            --target "$GITHUB_SHA" "${flags[@]}"
+
+      - name: Upload APK to Workflow Artifacts
+        if: steps.apk.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_name }}
+          path: ${{ steps.apk.outputs.apk_name }}
+
