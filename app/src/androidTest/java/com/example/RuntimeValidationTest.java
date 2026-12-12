@@ -47,7 +47,8 @@ public class RuntimeValidationTest {
     }
 
     @Test public void gradleFailureIsReturnedOnce() throws Exception {
-        File files = context.getFilesDir();
+        File files = new File(context.getCacheDir(), "gradle-fixture/files");
+        assertTrue(files.isDirectory() || files.mkdirs());
         RuntimeTempManager.initAppDirs(files, context.getCacheDir());
         GradleToolchainManager gradle = GradleToolchainManager.getInstance();
         File jdk = OpenJdk25ToolchainManager.getInstance().getJavaHome(files);
@@ -80,6 +81,8 @@ public class RuntimeValidationTest {
             GradleToolchainManager.deleteRecursively(jdk);
             GradleToolchainManager.deleteRecursively(gradleHome);
             GradleToolchainManager.deleteRecursively(work);
+            RuntimeTempManager.initAppDirs(context.getFilesDir(), context.getCacheDir());
+            GradleToolchainManager.deleteRecursively(files.getParentFile());
         }
     }
 }

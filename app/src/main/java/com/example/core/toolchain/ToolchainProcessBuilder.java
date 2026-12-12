@@ -105,7 +105,7 @@ public final class ToolchainProcessBuilder {
         }
 
         // 2. Ensure core tool paths (including fallback paths if present) are always included
-        File gitRootDir = new File(toolsDir, GIT_DIR_NAME);
+        File gitRootDir = LuminaPackageManager.toolDirectory(appFilesDir, GIT_DIR_NAME);
         File curlRootDir = resolveCurlRootDir(appFilesDir);
         File zshBinDir = new File(resolveZshRootDir(appFilesDir), "bin");
         File jdkBinDir = new File(resolveJavaHomeDir(appFilesDir), "bin");

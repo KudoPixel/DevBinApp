@@ -10,21 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  toolchain-packages:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Validate Lumina toolchain packages
-        run: python3 validation/lumina_packages.py
-      - name: Upload toolchain package manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: lumina-toolchain-packages
-          path: lumina-toolchain.json
   runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      ANDROID_HOME: ${{ runner.temp }}/android-sdk
+      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+      ANDROID_AVD_HOME: ${{ runner.temp }}/android-avd
+      ANDROID_SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -34,15 +27,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Restore Android SDK
+        id: sdk-cache
+        uses: actions/cache@v4
         with:
-          packages: 'platform-tools platforms;android-36.1'
-          log-accepted-android-sdk-licenses: false
-      - name: Check Android SDK
+          path: ${{ env.ANDROID_HOME }}
+          key: android-sdk-15859902-api36-x86_64-v1
+      - name: Install Android SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
-          command -v sdkmanager
-          test -f "$ANDROID_HOME/platforms/android-36.1/android.jar"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip
+          echo '4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  '"$RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager" --install 'platform-tools' 'platforms;android-36.1' 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'system-images;android-36;google_apis;x86_64'
       - name: Prepare debug signing
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -57,32 +60,26 @@ jobs:
           fi
       - name: Build debug APK and instrumentation tests
         run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
-      - name: Enable KVM
+      - name: Validate Android runtime
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Validate application runtime
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          target: google_apis
-          arch: x86_64
-          disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set -eo pipefail
-            test "$(adb shell getenforce | tr -d '\r')" = Enforcing
-            adb install -t app/build/outputs/apk/debug/app-debug.apk
-            adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell run-as com.aistudio.applet.xdwhhw id
-            adb shell am instrument -w -r -e class com.example.RuntimeValidationTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee runtime-tests.log
-            grep -F 'OK (2 tests)' runtime-tests.log
-      - name: Upload runtime results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: runtime-validation
-          path: |
-            runtime-tests.log
-            app/build/outputs/apk/debug/app-debug.apk
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name devbin --package 'system-images;android-36;google_apis;x86_64'
+          emulator -avd devbin -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -partition-size 8192 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then cat "$RUNNER_TEMP/emulator.log"; adb logcat -d -t 400 || true; fi; adb emu kill >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true; exit "$rc"' EXIT
+          timeout 300 adb wait-for-device
+          deadline=$((SECONDS + 300))
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 "$pid"
+            if (( SECONDS >= deadline )); then exit 124; fi
+            sleep 2
+          done
+          test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -r -e class com.example.RuntimeValidationTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee runtime-tests.log
+          grep -F 'OK (2 tests)' runtime-tests.log
+          adb shell am instrument -w -r -e class com.example.LuminaRuntimeTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee lumina-tests.log
+          grep -F 'OK (1 test)' lumina-tests.log

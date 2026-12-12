@@ -27,7 +27,8 @@ public final class LuminaPackageManager {
     }
 
     public static String architecture() {
-        for (String abi : Build.SUPPORTED_ABIS) {
+        String[] abis = android.os.Process.is64Bit() ? Build.SUPPORTED_64_BIT_ABIS : Build.SUPPORTED_32_BIT_ABIS;
+        for (String abi : abis) {
             switch (abi) {
                 case "arm64-v8a": return "aarch64";
                 case "x86_64": return "x86_64";
@@ -39,7 +40,7 @@ public final class LuminaPackageManager {
     }
 
     public static boolean supports(String id) {
-        return "openjdk".equals(id) || "aapt2".equals(id);
+        return "openjdk".equals(id) || "aapt2".equals(id) || "git".equals(id);
     }
 
     public static File root(File filesDir) {
@@ -53,6 +54,7 @@ public final class LuminaPackageManager {
     private static String packageName(String id) {
         if ("openjdk".equals(id)) return "openjdk-25";
         if ("aapt2".equals(id)) return "android-build-tools";
+        if ("git".equals(id)) return "git";
         throw new IllegalArgumentException("Unknown package: " + id);
     }
 
@@ -195,7 +197,7 @@ public final class LuminaPackageManager {
             pacman(filesDir, listener, "-Syu", "--needed", "--noconfirm", name);
             String version = pacman(filesDir, listener, "-Q", name).split("\\s+", 2)[1].trim();
             File dir = toolDirectory(filesDir, id);
-            File executable = new File(dir, "openjdk".equals(id) ? "bin/java" : "aapt2");
+            File executable = new File(dir, "openjdk".equals(id) ? "bin/java" : id);
             if (!executable.isFile()) throw new IOException("Installed package missing " + executable);
             InstalledPackageRecord record = new InstalledPackageRecord(id, name, version, "",
                     REPOSITORY + architecture(), dir.getAbsolutePath(), executable.getParent(),

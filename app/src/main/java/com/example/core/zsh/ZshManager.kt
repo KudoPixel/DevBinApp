@@ -294,26 +294,11 @@ object ZshManager {
     }
 
     fun getGitBinFile(context: Context): File {
-        return File(getGitRootDir(context), "bin/git")
+        return File(getGitRootDir(context), "git")
     }
 
     fun isGitInstalled(filesDir: File): Boolean {
-        val root = getGitRootDir(filesDir)
-        val launcher = File(root, "git")
-        val binDir = File(root, "bin")
-        val libDir = File(root, "lib")
-        val libexecDir = File(root, "libexec")
-        val shareDir = File(root, "share")
-        val etcDir = File(root, "etc")
-        val marker = File(root, "installed_marker_$GIT_MARKER_VERSION")
-        return root.exists() &&
-            launcher.exists() &&
-            binDir.exists() &&
-            libDir.exists() &&
-            libexecDir.exists() &&
-            shareDir.exists() &&
-            etcDir.exists() &&
-            (marker.exists() || ToolchainPackageManager.getInstance().registry.isPackageRegisteredAndPresent(filesDir, ToolchainPackageManager.TOOL_GIT))
+        return File(getGitRootDir(filesDir), "git").isFile
     }
 
     fun isGitInstalled(context: Context): Boolean {
@@ -948,8 +933,6 @@ exit 0
     fun installGitIfNeeded(context: Context, onProgress: (String) -> Unit): Boolean {
         synchronized(gitInstallLock) {
             if (isGitInstalled(context)) {
-                val rootDir = getGitRootDir(context)
-                ToolchainPackageManager.getInstance().extractor.ensureExecutablePermissionsRecursively(rootDir)
                 onProgress("git is already installed.")
                 return true
             }
@@ -963,15 +946,6 @@ exit 0
             }
 
             val rootDir = getGitRootDir(context)
-            val launcher = getGitLauncherFile(context)
-            val binGit = getGitBinFile(context)
-            launcher.setExecutable(true, false)
-            if (binGit.exists()) {
-                binGit.setExecutable(true, false)
-            }
-
-            val marker = File(rootDir, "installed_marker_$GIT_MARKER_VERSION")
-            marker.writeText("installed")
 
             if (!isGitInstalled(context)) {
                 throw IllegalStateException("git installation verification failed in ${rootDir.absolutePath}")
