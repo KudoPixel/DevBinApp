@@ -207,7 +207,8 @@ internal fun BottomWorkspaceBar(
     Column(Modifier.fillMaxWidth().background(DarkGraySurface)) {
         HorizontalDivider(thickness = DevBinDimensions.Hairline, color = DarkGrayBorder)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val wide = maxWidth >= 480.dp
+            val availableWidth = maxWidth
+            val wide = availableWidth >= 480.dp
             Row(Modifier.fillMaxWidth().height(DevBinDimensions.Toolbar),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (keyboardVisible && hasActiveFile) {
@@ -218,7 +219,7 @@ internal fun BottomWorkspaceBar(
                 WorkspaceAction(Icons.Outlined.Save, "Save file", "save_file_button", hasActiveFile, onSaveActiveFile)
                 WorkspaceAction(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.action_undo),
                     "undo_button", hasActiveFile && canUndo, onUndo)
-                if (wide || !keyboardVisible && maxWidth >= 360.dp) {
+                if (wide || !keyboardVisible && availableWidth >= 360.dp) {
                     WorkspaceAction(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.action_redo),
                         "redo_button", hasActiveFile && canRedo, onRedo)
                 }
