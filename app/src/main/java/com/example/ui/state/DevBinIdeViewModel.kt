@@ -155,9 +155,6 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         if (!openJdkManager.isJdkInstalled(filesDir) && openJdkManager.isSupportedArchitecture()) {
             installOpenJdk25Toolchain(openSheet = false)
         }
-        if (!com.example.core.zsh.ZshManager.isCurlInstalled(filesDir)) {
-            installCurlToolchain(openSheet = false)
-        }
         if (!com.example.core.zsh.ZshManager.isGitInstalled(filesDir)) {
             installGitToolchain(openSheet = false)
         }

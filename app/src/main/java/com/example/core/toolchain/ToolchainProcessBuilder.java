@@ -1,7 +1,6 @@
 package com.example.core.toolchain;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -85,54 +84,18 @@ public final class ToolchainProcessBuilder {
         return LuminaPackageManager.toolDirectory(appFilesDir, ToolchainPackageManager.TOOL_AAPT2);
     }
 
-    /**
-     * Returns the ordered list of central PATH entries for the IDE and terminal toolchain.
-     * Uses {@link ToolchainPackageManager} so every installed package is automatically placed on PATH:
-     * - Root directory for {@code git} ({@code tools/git}) and {@code curl} ({@code tools/curl})
-     * - Main binary directory ({@code bin/} or {@code tools/<id>}) for all other packages ({@code openjdk}, {@code zsh}, {@code aapt2}, etc.)
-     */
+    /** Ordered executable search paths for the development toolchain. */
     public static List<String> getCentralPathEntries(File filesOrAnyDir) {
-        File appFilesDir = RuntimeTempManager.resolveAppFilesDir(filesOrAnyDir);
-        File toolsDir = new File(appFilesDir, TOOLS_DIR_NAME);
-
-        Set<String> entries = new LinkedHashSet<>();
-
-        // 1. Add all resolved package paths from ToolchainPackageManager & installed_packages.json
-        for (String pkgPath : ToolchainPackageManager.getInstance().getResolvedPathEntries(appFilesDir)) {
-            if (pkgPath != null && !pkgPath.isEmpty()) {
-                entries.add(pkgPath);
-            }
-        }
-
-        // 2. Ensure core tool paths (including fallback paths if present) are always included
-        File gitRootDir = LuminaPackageManager.toolDirectory(appFilesDir, GIT_DIR_NAME);
-        File curlRootDir = resolveCurlRootDir(appFilesDir);
-        File zshBinDir = new File(resolveZshRootDir(appFilesDir), "bin");
-        File jdkBinDir = new File(resolveJavaHomeDir(appFilesDir), "bin");
-        File gradleBinDir = new File(new File(toolsDir, GRADLE_REL_PATH), "bin");
-        File androidSdkDir = new File(toolsDir, ANDROID_SDK_DIR_NAME);
-        File cmdlineToolsBinDir = new File(androidSdkDir, "cmdline-tools/latest/bin");
-        File platformToolsDir = new File(androidSdkDir, "platform-tools");
-        File buildToolsDir = new File(androidSdkDir, "build-tools/36.0.0");
-        File aapt2Dir = ToolchainPackageManager.getInstance()
-                .getPathResolver()
-                .resolvePathDirectory(ToolchainPackageManager.TOOL_AAPT2, resolveAapt2Dir(appFilesDir));
-
-        entries.add(gitRootDir.getAbsolutePath());
-        entries.add(curlRootDir.getAbsolutePath());
-        entries.add(zshBinDir.getAbsolutePath());
-        entries.add(jdkBinDir.getAbsolutePath());
-        entries.add(gradleBinDir.getAbsolutePath());
-        if (aapt2Dir != null) entries.add(aapt2Dir.getAbsolutePath());
-        entries.add(cmdlineToolsBinDir.getAbsolutePath());
-        entries.add(platformToolsDir.getAbsolutePath());
-        entries.add(buildToolsDir.getAbsolutePath());
-        if (aapt2Dir != null) {
-            entries.add(aapt2Dir.getAbsolutePath());
-        }
-        entries.add("/system/bin");
-        entries.add("/system/xbin");
-        return new ArrayList<>(entries);
+        File files = RuntimeTempManager.resolveAppFilesDir(filesOrAnyDir);
+        File tools = new File(files, TOOLS_DIR_NAME);
+        Set<String> paths = new LinkedHashSet<>();
+        paths.add(new File(resolveJavaHomeDir(files), "bin").getAbsolutePath());
+        paths.addAll(ToolchainPackageManager.getInstance().getResolvedPathEntries(files));
+        paths.add(new File(tools, GRADLE_REL_PATH + "/bin").getAbsolutePath());
+        paths.add(new File(tools, ANDROID_SDK_DIR_NAME + "/cmdline-tools/latest/bin").getAbsolutePath());
+        paths.add("/system/bin");
+        paths.add("/system/xbin");
+        return new ArrayList<>(paths);
     }
 
     /**
@@ -162,26 +125,12 @@ public final class ToolchainProcessBuilder {
      * Builds the unified LD_LIBRARY_PATH string for native binaries.
      */
     public static String buildCentralLdLibraryPath(File filesOrAnyDir) {
-        File appFilesDir = RuntimeTempManager.resolveAppFilesDir(filesOrAnyDir);
-        Set<String> entries = new LinkedHashSet<>();
-
-        for (String libPath : ToolchainPackageManager.getInstance().getResolvedLibraryPathEntries(appFilesDir)) {
-            if (libPath != null && !libPath.isEmpty()) {
-                entries.add(libPath);
-            }
-        }
-
-        File zshLibDir = new File(resolveZshRootDir(appFilesDir), "lib");
-        File jdkHome = resolveJavaHomeDir(appFilesDir);
-        File jdkLibDir = new File(jdkHome, "lib");
-        File jdkServerLibDir = new File(jdkLibDir, "server");
-
-        entries.add(zshLibDir.getAbsolutePath());
-        entries.add(jdkLibDir.getAbsolutePath());
-        entries.add(jdkServerLibDir.getAbsolutePath());
-        entries.add("/system/lib64");
-        entries.add("/system/lib");
-        return String.join(":", entries);
+        File files = RuntimeTempManager.resolveAppFilesDir(filesOrAnyDir);
+        Set<String> paths = new LinkedHashSet<>(ToolchainPackageManager.getInstance().getResolvedLibraryPathEntries(files));
+        File jdk = resolveJavaHomeDir(files);
+        paths.add(new File(jdk, "lib").getAbsolutePath());
+        paths.add(new File(jdk, "lib/server").getAbsolutePath());
+        return String.join(":", paths);
     }
 
     /**
@@ -270,7 +219,11 @@ public final class ToolchainProcessBuilder {
         env.put("ZSH_ROOT", zshRoot.getAbsolutePath());
         env.put("ZSH_BUNDLE_ROOT", zshRoot.getAbsolutePath());
         env.put("ZSH_DATA_DIR", zshDataDir.getAbsolutePath());
-        env.put("PREFIX", zshRoot.getAbsolutePath());
+        File luminaRoot = LuminaPackageManager.root(appFilesDir);
+        env.put("PREFIX", luminaRoot.getAbsolutePath());
+        env.put("LUMINA_ROOT", luminaRoot.getAbsolutePath());
+        File caBundle = new File(luminaRoot, "etc/ssl/certs/ca-certificates.crt");
+        if (caBundle.isFile()) env.put("SSL_CERT_FILE", caBundle.getAbsolutePath());
         env.put("TERMINFO", zshTerminfo.getAbsolutePath());
         env.put("TERMINFO_DIRS", zshTerminfo.getAbsolutePath() + ":" + homeTerminfo.getAbsolutePath());
         env.put("TERM", "xterm-256color");
@@ -375,31 +328,4 @@ public final class ToolchainProcessBuilder {
         return pb;
     }
 
-    /**
-     * Starts a process using the centralized ProcessBuilder, with automatic /system/bin/linker64
-     * fallback if SELinux W^X restrictions block direct binary execution.
-     */
-    public static Process startWithLinkerFallback(
-            File workingDir,
-            Map<String, String> customEnv,
-            String... command
-    ) throws IOException {
-        try {
-            ProcessBuilder pb = create(workingDir, customEnv, command);
-            return pb.start();
-        } catch (IOException e) {
-            String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
-            if (msg.contains("permission denied") || msg.contains("error=13") || msg.contains("eacces")) {
-                File linker64 = new File("/system/bin/linker64");
-                if (linker64.exists() && linker64.canExecute() && command.length > 0 && !"/system/bin/linker64".equals(command[0])) {
-                    String[] linkerCmd = new String[command.length + 1];
-                    linkerCmd[0] = "/system/bin/linker64";
-                    System.arraycopy(command, 0, linkerCmd, 1, command.length);
-                    ProcessBuilder lpb = create(workingDir, customEnv, linkerCmd);
-                    return lpb.start();
-                }
-            }
-            throw e;
-        }
-    }
 }

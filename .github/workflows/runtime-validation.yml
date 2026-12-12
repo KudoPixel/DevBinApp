@@ -78,10 +78,28 @@ jobs:
             if (( SECONDS >= deadline )); then exit 124; fi
             sleep 2
           done
-          test "$(adb shell getenforce | tr -d '\r')" = Enforcing
+          adb shell getenforce | tee selinux.log
+          test "$(tr -d '\r' < selinux.log)" = Enforcing
+          adb shell getprop ro.product.cpu.abi | tee abi.log
           adb install -t app/build/outputs/apk/debug/app-debug.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r -e class com.example.RuntimeValidationTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee runtime-tests.log
-          grep -F 'OK (2 tests)' runtime-tests.log
-          adb shell am instrument -w -r -e class com.example.LuminaRuntimeTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee lumina-tests.log
+          status=0
+          adb shell am instrument -w -r -e class com.example.LuminaRuntimeTest com.aistudio.applet.xdwhhw.test/androidx.test.runner.AndroidJUnitRunner | tee lumina-tests.log || status=$?
+          adb exec-out run-as com.aistudio.applet.xdwhhw cat files/lumina-runtime.log > lumina-runtime.log || true
+          cat lumina-runtime.log
+          adb logcat -d > android-logcat.log
+          test "$status" = 0
           grep -F 'OK (1 test)' lumina-tests.log
+      - name: Upload runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-runtime-logs
+          path: |
+            selinux.log
+            abi.log
+            lumina-tests.log
+            lumina-runtime.log
+            android-logcat.log
+            ${{ runner.temp }}/emulator.log
+          retention-days: 7

@@ -101,33 +101,29 @@ class OpenJdk25ToolchainTest {
         assertEquals(File(fakeFilesDir, "tools").absolutePath, toolsDir.absolutePath)
 
         val openJdkDir = manager.getOpenJdk25Directory(fakeFilesDir)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25").absolutePath, openJdkDir.absolutePath)
+        val expectedHome = com.example.core.toolchain.packages.LuminaPackageManager.toolDirectory(fakeFilesDir, "openjdk")
+        assertEquals(expectedHome.absolutePath, openJdkDir.absolutePath)
 
         val javaHome = manager.getJavaHome(fakeFilesDir)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk").absolutePath, javaHome.absolutePath)
+        assertEquals(expectedHome.absolutePath, javaHome.absolutePath)
 
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/java").absolutePath, manager.getJavaBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/javac").absolutePath, manager.getJavacBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/jar").absolutePath, manager.getJarBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/bin/jshell").absolutePath, manager.getJshellBinary(fakeFilesDir).absolutePath)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk/release").absolutePath, manager.getReleaseFile(fakeFilesDir).absolutePath)
+        assertEquals(File(expectedHome, "bin/java").absolutePath, manager.getJavaBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(expectedHome, "bin/javac").absolutePath, manager.getJavacBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(expectedHome, "bin/jar").absolutePath, manager.getJarBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(expectedHome, "bin/jshell").absolutePath, manager.getJshellBinary(fakeFilesDir).absolutePath)
+        assertEquals(File(expectedHome, "release").absolutePath, manager.getReleaseFile(fakeFilesDir).absolutePath)
 
         val env = manager.getJdkEnvironment(javaHome)
-        assertEquals(File(fakeFilesDir, "tools/openjdk-25/jdk").absolutePath, env["JAVA_HOME"])
+        assertEquals(expectedHome.absolutePath, env["JAVA_HOME"])
         val ldPath = env["LD_LIBRARY_PATH"] ?: ""
-        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib", ldPath.indexOf("/tools/openjdk-25/jdk/lib") >= 0)
-        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib/server", ldPath.indexOf("/tools/openjdk-25/jdk/lib/server") >= 0)
+        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib", ldPath.contains(File(expectedHome, "lib").absolutePath))
+        assertTrue("LD_LIBRARY_PATH must contain /tools/openjdk-25/jdk/lib/server", ldPath.contains(File(expectedHome, "lib/server").absolutePath))
         val binPath = env["PATH"] ?: ""
-        assertTrue("PATH must contain /tools/openjdk-25/jdk/bin", binPath.indexOf("/tools/openjdk-25/jdk/bin") >= 0)
+        assertTrue("PATH must contain /tools/openjdk-25/jdk/bin", binPath.contains(File(expectedHome, "bin").absolutePath))
     }
 
     @Test
     fun testOpenJdk25InstallationCheckWithoutEcj() {
-        assertEquals(
-            "https://drive.usercontent.google.com/download?id=1mlTuZvOq87EldaHWt4weTl1PtOQ_kLru&export=download&confirm=t&uuid=77d45834-1b56-40ad-aac0-f5edbecf7662",
-            OpenJdk25ToolchainManager.DEFAULT_OPENJDK25_URL
-        )
-
         val manager = OpenJdk25ToolchainManager.getInstance()
         val tempFilesDir = File(System.getProperty("java.io.tmpdir"), "test_jdk25_env_" + System.currentTimeMillis())
         tempFilesDir.mkdirs()

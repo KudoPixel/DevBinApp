@@ -30,11 +30,6 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 public final class OpenJdk25ToolchainManager {
 
-    public static final String DEFAULT_OPENJDK25_URL =
-            "https://github.com/KudoPixel/lumina-packages/releases/download/v1.0.0/openjdk-25.0.5-aarch64.tar.gz";
-
-    public static final String ARCHIVE_FILE_NAME = "openjdk-25.0.5-aarch64.tar.gz";
-
     public static final String TOOLS_SUBDIR = "tools";
     public static final String OPENJDK25_DIR_NAME = ToolchainPackageManager.TOOL_OPENJDK;
     public static final String JDK_SUBDIR_NAME = "jdk";
@@ -839,7 +834,7 @@ public final class OpenJdk25ToolchainManager {
         int exitCode = -1;
 
         try {
-            Process process = startProcessWithFallback(cmd, workDir, env);
+            Process process = startProcess(cmd, workDir, env);
 
             Thread tOut = new Thread(() -> {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
@@ -880,8 +875,8 @@ public final class OpenJdk25ToolchainManager {
         return new ProcessOutput(exitCode, outSb.toString(), errSb.toString());
     }
 
-    private Process startProcessWithFallback(String[] cmd, File workDir, Map<String, String> env) throws Exception {
-        return ToolchainProcessBuilder.startWithLinkerFallback(workDir, env, cmd);
+    private Process startProcess(String[] cmd, File workDir, Map<String, String> env) throws Exception {
+        return ToolchainProcessBuilder.create(workDir, env, cmd).start();
     }
 
     private static void log(LiveBuildLogCallback cb, TerminalLogEntry.LineKind kind, String text) {
