@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - '**'
+      - '!experimental/**'
   workflow_dispatch:
 
 permissions:
@@ -84,6 +85,7 @@ jobs:
           path: ${{ steps.apk.outputs.apk_name }}
 
       - name: Publish to GitHub Releases
+        if: ${{ !startsWith(github.ref, 'refs/heads/experimental/') }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

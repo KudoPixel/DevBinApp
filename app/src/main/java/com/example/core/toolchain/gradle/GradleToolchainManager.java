@@ -988,9 +988,7 @@ public final class GradleToolchainManager {
 
     /**
      * Executes a Gradle command on Android using the configured OpenJDK 25 runtime.
-     * Dual execution strategy:
-     * 1. Primary: /system/bin/sh <gradleHome>/bin/gradle [args] --no-daemon
-     * 2. Fallback: <javaHome>/bin/java -Dorg.gradle.appname=gradle -classpath <launcherJar> org.gradle.launcher.GradleMain [args] --no-daemon
+     * Returns the Gradle process exit status and captured output.
      */
     public ProcessOutput executeGradleCommand(
             File filesDir,
@@ -1023,11 +1021,8 @@ public final class GradleToolchainManager {
         File gradleUserHome = getGradleUserHome(filesDir);
         setupGradleUserHome(gradleUserHome);
 
-        File javaHome = jdkManager.getJavaHome(filesDir);
         File gradleHome = getGradleHome(filesDir);
         File gradleBin = getGradleBinary(filesDir);
-        File launcherJar = getGradleLauncherJar(filesDir);
-        File cliMainJar = getGradleCliMainJar(filesDir);
         File cwd = (workingDir != null && workingDir.exists()) ? workingDir : filesDir;
 
         // Sanitize project's gradle.properties if present so it never spawns a daemon with Termux home or missing tmpdir
@@ -1097,70 +1092,14 @@ public final class GradleToolchainManager {
 
         Map<String, String> env = getGradleEnvironment(filesDir);
 
-        // Strategy 1: Standard shell execution via /system/bin/sh bin/gradle
+        // Run the Gradle distribution launcher.
         List<String> shellCmd = new ArrayList<>();
         shellCmd.add("/system/bin/sh");
         shellCmd.add(gradleBin.getAbsolutePath());
         shellCmd.addAll(effectiveArgs);
 
         log(logCallback, TerminalLogEntry.LineKind.COMMAND, "$ " + String.join(" ", shellCmd));
-        ProcessOutput output = runProcess(shellCmd, cwd, env, logCallback);
-
-        if (output.exitCode == 0) {
-            return output;
-        }
-
-        // Strategy 2: Direct JVM ProcessBuilder launch (Android Native Strategy)
-        // Re-verify runtimeTmp and processHome existence before launching fallback JVM
-        runtimeTmp = RuntimeTempManager.ensureRuntimeTempDir(filesDir);
-        if (!runtimeTmp.exists()) {
-            runtimeTmp.mkdirs();
-        }
-        processHome = RuntimeTempManager.ensureProcessHome(filesDir);
-        if (!processHome.exists()) {
-            processHome.mkdirs();
-        }
-
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT,
-                "[Fallback] Shell execution exited with code " + output.exitCode
-                        + ". Retrying with direct JVM ProcessBuilder invocation...");
-
-        List<String> jvmCmd = new ArrayList<>();
-        File javaBin = new File(new File(javaHome, "bin"), "java");
-        jvmCmd.add(javaBin.getAbsolutePath());
-
-        // Explicitly pass JVM options before the JAR/Class to ensure they are parsed as JVM flags
-        jvmCmd.add("-Xmx" + settings.javaMaxHeapMb + "m");
-        jvmCmd.add("-Xms" + settings.javaInitialHeapMb + "m");
-        jvmCmd.add("-XX:MaxMetaspaceSize=" + settings.javaMetaspaceMb + "m");
-        jvmCmd.add("-Dorg.gradle.appname=gradle");
-        jvmCmd.add("-Dfile.encoding=UTF-8");
-        jvmCmd.add("-Dorg.gradle.daemon=" + settings.gradleDaemonEnabled);
-        jvmCmd.add("-Dorg.gradle.parallel=" + settings.gradleParallelEnabled);
-        jvmCmd.add("-Dorg.gradle.caching=" + settings.gradleBuildCacheEnabled);
-        jvmCmd.add(RuntimeTempManager.getJavaIoTmpdirJvmArg(runtimeTmp));
-        jvmCmd.add(RuntimeTempManager.getUserHomeJvmArg(processHome));
-        jvmCmd.add("-Dorg.gradle.user.home=" + gradleUserHome.getAbsolutePath());
-
-        File agentJar = new File(gradleHome, "lib/agents/gradle-instrumentation-agent-" + GRADLE_VERSION + ".jar");
-        if (agentJar.exists()) {
-            jvmCmd.add("-javaagent:" + agentJar.getAbsolutePath());
-        }
-
-        if (cliMainJar.exists()) {
-            jvmCmd.add("-jar");
-            jvmCmd.add(cliMainJar.getAbsolutePath());
-        } else {
-            jvmCmd.add("-classpath");
-            jvmCmd.add(launcherJar.getAbsolutePath());
-            jvmCmd.add("org.gradle.launcher.GradleMain");
-        }
-        jvmCmd.addAll(effectiveArgs);
-
-        log(logCallback, TerminalLogEntry.LineKind.COMMAND, "$ " + String.join(" ", jvmCmd));
-        output = runProcess(jvmCmd, cwd, env, logCallback);
-
-        return output;
+        return runProcess(shellCmd, cwd, env, logCallback);
     }
 
     /**
