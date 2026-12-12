@@ -8,17 +8,16 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.Comparator;
 import java.util.zip.GZIPInputStream;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.bouncycastle.openpgp.*;
-import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
-import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 
-/** Installs a signature-verified Lumina bootstrap in a new application-owned root. */
+/** Installs a checksum-verified Lumina bootstrap in a new application-owned root. */
 final class LuminaBootstrap {
     private static final String REPOSITORY = "https://github.com/KudoPixel/lumina-packages-v2/releases/download/";
-    private static final String KEY_SHA256 = "5f7d4ae4fcbcc419d5d27e0ec30ba22c9b0b212d38825ad3ecaf4a1424fa6ba7";
+    private static final String RELEASE_API = "https://api.github.com/repos/KudoPixel/lumina-packages-v2/releases/tags/";
 
     private LuminaBootstrap() {}
 
@@ -38,12 +37,27 @@ final class LuminaBootstrap {
         File work = Files.createTempDirectory(RuntimeTempManager.ensureRuntimeTempDir(filesDir).toPath(), "lumina-").toFile();
         File stage = new File(work, "root");
         try {
-            String base = REPOSITORY + architecture(ToolchainProcessBuilder.runtimeAbi()) + "/";
+            String arch = architecture(ToolchainProcessBuilder.runtimeAbi());
             if (listener != null) listener.onStatus("Downloading Lumina bootstrap");
-            File archive = download(base + "lumina-bootstrap.tar.gz", new File(work, "bootstrap.tar.gz"), 64L * 1024 * 1024);
-            File signature = download(base + "lumina-bootstrap.tar.gz.sig", new File(work, "bootstrap.sig"), 65536);
-            File key = download(base + "lumina-signing.asc", new File(work, "signing.asc"), 65536);
-            verify(archive, signature, key);
+            File metadata = download(RELEASE_API + arch, new File(work, "release.json"), 8L * 1024 * 1024);
+            JSONArray assets = new JSONObject(new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.UTF_8))
+                    .getJSONArray("assets");
+            JSONObject asset = null;
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject candidate = assets.getJSONObject(i);
+                if ("lumina-bootstrap.tar.gz".equals(candidate.getString("name"))) {
+                    asset = candidate;
+                    break;
+                }
+            }
+            if (asset == null) throw new IOException("Lumina bootstrap asset not found");
+            String digest = asset.optString("digest");
+            long size = asset.getLong("size");
+            if (!digest.matches("sha256:[0-9a-fA-F]{64}") || size <= 0 || size > 64L * 1024 * 1024)
+                throw new IOException("Invalid bootstrap release metadata");
+            File archive = download(REPOSITORY + arch + "/lumina-bootstrap.tar.gz",
+                    new File(work, "bootstrap.tar.gz"), size);
+            verify(archive, digest.substring(7), size);
             if (!stage.mkdir()) throw new IOException("Cannot create bootstrap staging directory");
             Process tar = new ProcessBuilder("/system/bin/tar", "--no-same-owner", "-xf", "-", "-C", stage.getAbsolutePath())
                     .redirectErrorStream(true).redirectOutput(new File(work, "tar.log")).start();
@@ -75,6 +89,7 @@ final class LuminaBootstrap {
             if (!"https".equals(url.getProtocol())) throw new IOException("HTTPS required");
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "DevBin");
             c.setConnectTimeout(30000);
             c.setReadTimeout(60000);
             try {
@@ -101,28 +116,15 @@ final class LuminaBootstrap {
         throw new IOException("Too many redirects");
     }
 
-    private static void verify(File archive, File signature, File key) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(key.toPath()));
-        StringBuilder hex = new StringBuilder();
-        for (byte b : digest) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-        if (!KEY_SHA256.equals(hex.toString())) throw new IOException("Untrusted Lumina signing key");
-        JcaKeyFingerprintCalculator fingerprints = new JcaKeyFingerprintCalculator();
-        try (InputStream keys = PGPUtil.getDecoderStream(new FileInputStream(key));
-             InputStream sig = PGPUtil.getDecoderStream(new FileInputStream(signature));
-             InputStream data = new FileInputStream(archive)) {
-            PGPPublicKeyRingCollection rings = new PGPPublicKeyRingCollection(keys, fingerprints);
-            PGPObjectFactory factory = new PGPObjectFactory(sig, fingerprints);
-            Object object = factory.nextObject();
-            if (object instanceof PGPCompressedData) object = new PGPObjectFactory(((PGPCompressedData) object).getDataStream(), fingerprints).nextObject();
-            if (!(object instanceof PGPSignatureList) || ((PGPSignatureList) object).size() != 1)
-                throw new IOException("Invalid bootstrap signature");
-            PGPSignature signed = ((PGPSignatureList) object).get(0);
-            PGPPublicKey publicKey = rings.getPublicKey(signed.getKeyID());
-            if (publicKey == null) throw new IOException("Unknown bootstrap signer");
-            signed.init(new JcaPGPContentVerifierBuilderProvider().setProvider(new BouncyCastleProvider()), publicKey);
+    private static void verify(File archive, String expectedSha256, long expectedSize) throws Exception {
+        if (archive.length() != expectedSize) throw new IOException("Bootstrap size mismatch");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(archive)) {
             byte[] buffer = new byte[65536];
-            for (int n; (n = data.read(buffer)) != -1;) signed.update(buffer, 0, n);
-            if (!signed.verify()) throw new IOException("Invalid bootstrap signature");
+            for (int n; (n = in.read(buffer)) != -1;) digest.update(buffer, 0, n);
         }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+        if (!expectedSha256.equalsIgnoreCase(hex.toString())) throw new IOException("Bootstrap SHA-256 mismatch");
     }
 }
