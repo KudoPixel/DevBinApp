@@ -1,0 +1,159 @@
+name: Android Integration Test
+
+on:
+  push:
+    branches: [feature/lumina-v2]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android-integration-test.yml'
+      - '.github/scripts/android-integration-emulator.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IMAGE: system-images;android-34;google_apis;x86_64
+      ANDROID_SERIAL: emulator-5554
+      AVD_NAME: devbin-integration
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: false
+
+      - name: Configure Android paths
+        run: |
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/android-user" >> "$GITHUB_ENV"
+          echo "ANDROID_EMULATOR_HOME=$RUNNER_TEMP/android-user" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/android-user/avd" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/android-sdk" "$RUNNER_TEMP/android-user/avd"
+
+      - name: Restore Android SDK
+        id: sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}
+          key: devbin-sdk-v1-ubuntu-24.04-x86_64-api34-12266719-platform36.1-bt36
+
+      - name: Download Android command-line tools
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o "$RUNNER_TEMP/cmdline-tools.zip"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          rm "$RUNNER_TEMP/cmdline-tools.zip"
+
+      - name: Configure SDK tools
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+
+      - name: Install Android SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager --install platform-tools emulator "$IMAGE" 'platforms;android-36.1' 'build-tools;36.0.0'
+
+      - name: Save Android SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+
+      - name: Prepare debug signing
+        run: |
+          if [[ ! -f .env ]]; then
+            if [[ -f .env.example ]]; then cp .env.example .env; else touch .env; fi
+          fi
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname 'CN=Android Debug,O=Android,C=US'
+          fi
+
+      - name: Build DevBin and instrumentation APK
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Resolve emulator cache identity
+        run: |
+          revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_HOME/system-images/android-34/google_apis/x86_64/source.properties")
+          version=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_HOME/emulator/source.properties")
+          test -n "$revision"
+          test -n "$version"
+          cpu=$(awk '/^$/{exit} /^(vendor_id|cpu family|model[ \t]*:|flags)/ {print}' /proc/cpuinfo | sha256sum | cut -d' ' -f1)
+          echo "IMAGE_REVISION=$revision" >> "$GITHUB_ENV"
+          echo "EMULATOR_REVISION=$version" >> "$GITHUB_ENV"
+          echo "AVD_CPU=$cpu" >> "$GITHUB_ENV"
+
+      - name: Restore clean Android virtual device
+        id: avd
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ANDROID_AVD_HOME }}
+          key: devbin-avd-v1-ubuntu-24.04-api34-${{ env.IMAGE_REVISION }}-${{ env.EMULATOR_REVISION }}-${{ env.AVD_CPU }}-${{ hashFiles('.github/scripts/android-integration-emulator.sh', '.github/workflows/android-integration-test.yml') }}
+
+      - name: Create Android virtual device
+        if: steps.avd.outputs.cache-hit != 'true'
+        run: |
+          echo no | avdmanager create avd --force --name "$AVD_NAME" --package "$IMAGE" --path "$ANDROID_AVD_HOME/$AVD_NAME.avd"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          path = Path(os.environ["ANDROID_AVD_HOME"]) / (os.environ["AVD_NAME"] + ".avd") / "config.ini"
+          settings = {"hw.cpu.ncore": "2", "hw.ramSize": "3072",
+                      "disk.dataPartition.size": "12G", "hw.gpu.enabled": "yes",
+                      "hw.gpu.mode": "swiftshader_indirect"}
+          lines = [line for line in path.read_text().splitlines()
+                   if line.split("=", 1)[0].strip() not in settings]
+          path.write_text("\n".join(lines + [f"{k}={v}" for k, v in settings.items()]) + "\n")
+          PY
+
+      - name: Configure KVM permissions
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Initialize clean Android snapshot
+        if: steps.avd.outputs.cache-hit != 'true'
+        id: snapshot
+        run: bash .github/scripts/android-integration-emulator.sh snapshot
+
+      - name: Save clean Android virtual device
+        if: steps.snapshot.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ANDROID_AVD_HOME }}
+          key: ${{ steps.avd.outputs.cache-primary-key }}
+
+      - name: Install DevBin and build a template in Android
+        run: bash .github/scripts/android-integration-emulator.sh validate

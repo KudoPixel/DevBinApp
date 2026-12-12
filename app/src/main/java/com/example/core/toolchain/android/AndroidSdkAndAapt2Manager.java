@@ -78,7 +78,8 @@ public final class AndroidSdkAndAapt2Manager {
     public boolean isAndroidSdkInstalled(File filesDir) {
         File jar = new File(getAndroidSdkDir(filesDir), "platforms/android-36/android.jar");
         File sdkMgr = getSdkManagerBin(filesDir);
-        return jar.exists() && sdkMgr.exists();
+        return jar.isFile() && sdkMgr.isFile()
+                && new File(getAndroidSdkDir(filesDir), "platforms/android-34/android.jar").isFile();
     }
 
     public boolean isAapt2Installed(File filesDir) {
@@ -194,7 +195,7 @@ public final class AndroidSdkAndAapt2Manager {
 
         File javaHome = jdkManager.getJavaHome(filesDir);
 
-        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[SDK] Accepting licenses & installing sdk packages (platforms;android-36, platform-tools, build-tools;36.0.0)...");
+        log(logCallback, TerminalLogEntry.LineKind.STDOUT, "[SDK] Accepting licenses & installing sdk packages (platforms;android-34, platforms;android-36, platform-tools, build-tools;36.0.0)...");
 
         Map<String, String> env = ToolchainProcessBuilder.buildCentralEnvironment(filesDir);
 
@@ -211,13 +212,14 @@ public final class AndroidSdkAndAapt2Manager {
         shellCmd.add("/system/bin/sh");
         shellCmd.add(sdkManagerBin.getAbsolutePath());
         shellCmd.add("--sdk_root=" + sdkDir.getAbsolutePath());
+        shellCmd.add("platforms;android-34");
         shellCmd.add("platforms;android-36");
         shellCmd.add("platform-tools");
         shellCmd.add("build-tools;36.0.0");
 
         GradleToolchainManager.ProcessOutput output = runProcessWithInput(shellCmd, sdkDir, env, logCallback, "y\ny\ny\ny\ny\n");
         File androidJar = new File(sdkDir, "platforms/android-36/android.jar");
-        boolean success = output.exitCode == 0 || androidJar.exists();
+        boolean success = output.exitCode == 0 && isAndroidSdkInstalled(filesDir);
         if (success) {
             log(logCallback, TerminalLogEntry.LineKind.SUCCESS, "[SDK] Android SDK packages successfully installed/verified. android.jar exists=" + androidJar.exists());
         } else {
