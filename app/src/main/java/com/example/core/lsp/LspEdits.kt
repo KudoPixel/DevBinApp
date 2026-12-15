@@ -85,7 +85,17 @@ internal object LspEdits {
         return start
     }
 
-    fun completion(text: String, cursor: Int, result: Any?): List<CompletionCandidate> {
+    /** Convert unexpected snippet proposals to a plain insertion and a single initial caret. */
+    private fun plainSnippet(snippet: String): Pair<String, Int> {
+        val out = StringBuilder()
+        var first = Int.MAX_VALUE
+        var caret = -1
+        var i = 0
+        while (i < snippet.length) {
+            val ch = snippet[i++]
+            if (ch == '\\' && i < snippet.length) {
+                out.append(snippet[i++])
+            } else if (ch == '
         val items = when (result) {
             is JSONArray -> result
             is JSONObject -> result.optJSONArray("items")
@@ -95,15 +105,21 @@ internal object LspEdits {
         return (0 until minOf(items.length(), 300)).mapNotNull { index ->
             runCatching {
                 val item = items.getJSONObject(index)
-                // The client advertises plain text insertion; unsupported snippet items are omitted.
-                if (item.optInt("insertTextFormat", defaults?.optInt("insertTextFormat", 1) ?: 1) != 1) return@runCatching null
+                val snippet = item.optInt("insertTextFormat", defaults?.optInt("insertTextFormat", 1) ?: 1) == 2
                 val label = item.getString("label")
-                val insert = item.optString("insertText", label)
+                val kindId = item.optInt("kind")
+                val fallback = item.optString("filterText").ifEmpty {
+                    if (kindId in 2..4) label.substringBefore('(').substringBefore(" : ").trim()
+                    else label.substringBefore(" : ").trim()
+                }
+                val insert = item.optString("insertText", fallback)
                 val defaultRange = defaults?.optJSONObject("editRange")
-                val primary = item.optJSONObject("textEdit")?.let { edit(text, it) }
+                val rawPrimary = item.optJSONObject("textEdit")?.let { edit(text, it) }
                     ?: defaultRange?.let {
                         edit(text, json("range" to (it.optJSONObject("replace") ?: it), "newText" to item.optString("textEditText", insert)))
                     } ?: LspEdit(prefixStart(text, cursor), cursor, insert)
+                val expanded = if (snippet) plainSnippet(rawPrimary.text) else rawPrimary.text to 0
+                val primary = rawPrimary.copy(text = expanded.first)
                 val extra = item.optJSONArray("additionalTextEdits")
                 val additional = if (extra == null) emptyList() else (0 until extra.length()).map { edit(text, extra.getJSONObject(it)) }
                 // Validate before exposing a candidate.
@@ -115,7 +131,85 @@ internal object LspEdits {
                     15 -> SuggestionKind.SNIPPET
                     else -> SuggestionKind.CLASS_TYPE
                 }
-                LspCompletionCandidate(label, primary.text, item.optString("detail"), kind, text, cursor, primary, additional, index)
+                LspCompletionCandidate(label, primary.text, item.optString("detail"), kind, text, cursor, primary, additional, index, expanded.second)
+            }.getOrNull()
+        }.take(80)
+    }
+}
+
+internal class LspCompletionCandidate(
+    label: String, insert: String, detail: String, kind: SuggestionKind,
+    private val source: String, private val cursor: Int,
+    private val primary: LspEdit, private val additional: List<LspEdit>, rank: Int, private val caretBack: Int = 0
+) : CompletionCandidate(label, insert, detail, "LSP", kind, 0, 1000 - rank) {
+    fun applyTo(text: String, offset: Int): LspEditedText? =
+        if (text == source && cursor == offset) runCatching {
+            LspEdits.apply(text, primary, additional).let { it.copy(cursor = (it.cursor - caretBack).coerceIn(0, it.text.length)) }
+        }.getOrNull() else null
+}
+ && i < snippet.length) {
+                val braced = snippet[i] == '{'
+                if (braced) i++
+                val start = i
+                while (i < snippet.length && snippet[i].isDigit()) i++
+                val index = snippet.substring(start, i).toIntOrNull()
+                require(index != null) { "Unsupported snippet variable" }
+                val rank = if (index == 0) Int.MAX_VALUE - 1 else index
+                if (rank < first) { first = rank; caret = out.length }
+                if (braced) {
+                    val end = snippet.indexOf('}', i)
+                    require(end >= i) { "Unclosed snippet placeholder" }
+                    val body = snippet.substring(i, end)
+                    when {
+                        body.isEmpty() -> Unit
+                        body.startsWith(":") -> out.append(body.substring(1))
+                        body.startsWith("|") && body.endsWith("|") -> out.append(body.substring(1, body.length - 1).substringBefore(','))
+                        else -> error("Unsupported snippet placeholder")
+                    }
+                    i = end + 1
+                }
+            } else out.append(ch)
+        }
+        return out.toString() to (if (caret < 0) 0 else out.length - caret)
+    }
+
+    fun completion(text: String, cursor: Int, result: Any?): List<CompletionCandidate> {
+        val items = when (result) {
+            is JSONArray -> result
+            is JSONObject -> result.optJSONArray("items")
+            else -> null
+        } ?: return emptyList()
+        val defaults = (result as? JSONObject)?.optJSONObject("itemDefaults")
+        return (0 until minOf(items.length(), 300)).mapNotNull { index ->
+            runCatching {
+                val item = items.getJSONObject(index)
+                val snippet = item.optInt("insertTextFormat", defaults?.optInt("insertTextFormat", 1) ?: 1) == 2
+                val label = item.getString("label")
+                val kindId = item.optInt("kind")
+                val fallback = item.optString("filterText").ifEmpty {
+                    if (kindId in 2..4) label.substringBefore('(').substringBefore(" : ").trim()
+                    else label.substringBefore(" : ").trim()
+                }
+                val insert = item.optString("insertText", fallback)
+                val defaultRange = defaults?.optJSONObject("editRange")
+                val rawPrimary = item.optJSONObject("textEdit")?.let { edit(text, it) }
+                    ?: defaultRange?.let {
+                        edit(text, json("range" to (it.optJSONObject("replace") ?: it), "newText" to item.optString("textEditText", insert)))
+                    } ?: LspEdit(prefixStart(text, cursor), cursor, insert)
+                val expanded = if (snippet) plainSnippet(rawPrimary.text) else rawPrimary.text to 0
+                val primary = rawPrimary.copy(text = expanded.first)
+                val extra = item.optJSONArray("additionalTextEdits")
+                val additional = if (extra == null) emptyList() else (0 until extra.length()).map { edit(text, extra.getJSONObject(it)) }
+                // Validate before exposing a candidate.
+                apply(text, primary, additional)
+                val kind = when (item.optInt("kind")) {
+                    2, 3, 4 -> SuggestionKind.METHOD
+                    5, 6, 10, 12, 13, 20, 21 -> SuggestionKind.FIELD
+                    14 -> SuggestionKind.KEYWORD
+                    15 -> SuggestionKind.SNIPPET
+                    else -> SuggestionKind.CLASS_TYPE
+                }
+                LspCompletionCandidate(label, primary.text, item.optString("detail"), kind, text, cursor, primary, additional, index, expanded.second)
             }.getOrNull()
         }.take(80)
     }

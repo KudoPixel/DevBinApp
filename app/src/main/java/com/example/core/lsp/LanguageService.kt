@@ -54,8 +54,13 @@ internal class LanguageService(
             val position = LspEdits.position(content, active.cursorIndex)
             val params = json("textDocument" to json("uri" to uri), "position" to position)
             val candidates = if (complete && current.supports("completionProvider")) {
-                LspEdits.completion(content, active.cursorIndex,
-                    runCatching { current.rpc.request("textDocument/completion", params, 5) }.getOrNull())
+                val response = try {
+                    current.rpc.request("textDocument/completion", params, if (server == LanguageServer.JAVA) 35 else 8)
+                } catch (e: Exception) {
+                    onError(server.title + " completion: " + (e.cause?.message ?: e.message ?: "Request failed"))
+                    null
+                }
+                LspEdits.completion(content, active.cursorIndex, response)
             } else emptyList()
             val signature = if (current.supports("signatureHelpProvider")) {
                 val response = runCatching { current.rpc.request("textDocument/signatureHelp", params, 3) }.getOrNull() as? JSONObject
@@ -177,20 +182,7 @@ internal class LanguageService(
         private var capabilities = JSONObject()
         private var syncKind = 1
         private val folder = json("uri" to fileUri(root), "name" to root.name)
-        private val settings = run {
-            val gradle = listOf(File(ToolchainProcessBuilder.luminaRoot(files), "lib/gradle"),
-                File(files, ToolchainProcessBuilder.TOOLS_DIR_NAME + "/" + ToolchainProcessBuilder.GRADLE_REL_PATH))
-                .firstOrNull { File(it, "bin/gradle").isFile }
-            val gradleSettings = json("enabled" to true,
-                "java" to json("home" to ToolchainProcessBuilder.resolveJavaHomeDir(files).absolutePath))
-            if (gradle != null) {
-                gradleSettings.put("home", gradle.absolutePath)
-                gradleSettings.put("wrapper", json("enabled" to false))
-            }
-            json("java" to json("import" to json("gradle" to gradleSettings),
-                "jdt" to json("ls" to json("androidSupport" to json("enabled" to true))),
-                "signatureHelp" to json("enabled" to true)))
-        }
+        private val settings = if (server == LanguageServer.JAVA) JdtProjectConfiguration.settings(files, root) else JSONObject()
         private val process = ToolchainProcessBuilder.create(root, server.command(files, root)).start()
         val rpc = LspRpc(process, ::notification, ::serverRequest)
 
@@ -214,7 +206,7 @@ internal class LanguageService(
                         "signatureHelp" to json("signatureInformation" to json("parameterInformation" to json("labelOffsetSupport" to true)))
                     )
                 ),
-                "initializationOptions" to json("settings" to settings)
+                "initializationOptions" to json("settings" to settings, "workspaceFolders" to JSONArray().put(folder.getString("uri")))
             ), 45) as? JSONObject ?: error("Invalid initialize response")
             capabilities = result.getJSONObject("capabilities")
             val encoding = capabilities.optString("positionEncoding", "utf-16")
@@ -283,6 +275,13 @@ internal class LanguageService(
         }
 
         private fun notification(method: String, params: JSONObject) {
+            if (method == "window/logMessage" || method == "language/status") {
+                val message = params.optString("message")
+                if (message.isNotBlank()) android.util.Log.d("DevBinLSP", server.title + ": " + message)
+                if (method == "window/logMessage" && params.optInt("type") == 1 && message.isNotBlank())
+                    onError(server.title + ": " + message.take(2000))
+                return
+            }
             if (method != "textDocument/publishDiagnostics") return
             val rawUri = params.optString("uri")
             val normalized = runCatching { fileUri(File(java.net.URI(rawUri))) }.getOrDefault(rawUri)

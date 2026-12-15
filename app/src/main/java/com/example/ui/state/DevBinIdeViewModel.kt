@@ -1994,6 +1994,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             val resources = resourceIndex.snapshot(projectRoot, overlays, namespace)
             return ctx.prefix to resourceCompletion.suggestXml(resources, active.id, content, cursor, force)
         }
+        if (!JavaCompletionEngine.isCodePosition(content, cursor)) return "" to emptyList()
         val ctx = completionEngine.extractPrefix(content, cursor)
         val displayPrefix = ctx.prefix.ifEmpty { if (ctx.receiver.isEmpty()) "" else ctx.receiver + "." }
         if (ctx.receiver == "R" || ctx.receiver.startsWith("R.") ||

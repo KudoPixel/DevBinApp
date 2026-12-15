@@ -103,6 +103,38 @@ public final class JavaCompletionEngine {
         return librarySymbolIndexer;
     }
 
+    /** A cursor inside a comment or literal must not trigger identifier completion. */
+    public static boolean isCodePosition(CharSequence source, int cursorOffset) {
+        if (source == null) return true;
+        int end = Math.max(0, Math.min(source.length(), cursorOffset));
+        char quote = 0;
+        boolean lineComment = false, blockComment = false, textBlock = false;
+        for (int i = 0; i < end; i++) {
+            char c = source.charAt(i);
+            char next = i + 1 < end ? source.charAt(i + 1) : 0;
+            if (lineComment) { if (c == '\n' || c == '\r') lineComment = false; continue; }
+            if (blockComment) { if (c == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (quote != 0) {
+                if (c == '\\') { i++; continue; }
+                if (textBlock) {
+                    if (c == '"' && next == '"' && i + 2 < end && source.charAt(i + 2) == '"') {
+                        quote = 0; textBlock = false; i += 2;
+                    }
+                } else if (c == quote || c == '\n' || c == '\r') quote = 0;
+                continue;
+            }
+            if (c == '/' && next == '/') { lineComment = true; i++; }
+            else if (c == '/' && next == '*') { blockComment = true; i++; }
+            else if (c == '"' || c == '\'') {
+                quote = c;
+                if (c == '"' && next == '"' && i + 2 < end && source.charAt(i + 2) == '"') {
+                    textBlock = true; i += 2;
+                }
+            }
+        }
+        return quote == 0 && !lineComment && !blockComment;
+    }
+
     public PrefixContext extractPrefix(CharSequence text, int cursorOffset) {
         if (text == null || text.length() == 0) {
             return new PrefixContext("", "", 0);
@@ -223,6 +255,7 @@ public final class JavaCompletionEngine {
             Set<String> enabledDependencyKeys,
             boolean forceShowAll
     ) {
+        if (!isCodePosition(source, cursorOffset)) return Collections.emptyList();
         PrefixContext ctx = extractPrefix(source, cursorOffset);
         String prefix = ctx.getPrefix();
         String receiver = ctx.getReceiver();

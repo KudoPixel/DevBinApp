@@ -44,5 +44,30 @@ object LanguageServerValidation {
             report.accept("${server.title}: initialized and closed successfully")
         }
         workspace.deleteRecursively()
+        verifyAndroidCompletion(files, project, report)
+    }
+
+    private fun verifyAndroidCompletion(files: File, project: File, report: java.util.function.Consumer<String>) {
+        val main = File(project, "app/src/main/java").walkTopDown().first { it.name == "MainActivity.java" }
+        val path = main.relativeTo(project).invariantSeparatorsPath
+        val original = main.readText()
+        val marker = "greetingText.setText(getGreetingMessage());"
+        check(original.contains(marker))
+        LanguageService(files, { _, _, _, _ -> }, { report.accept(it) }).use { client ->
+            for ((expression, expected) in listOf("greetingText.setT" to "setText", "getGree" to "getGreetingMessage")) {
+                val source = original.replace(marker, expression)
+                val offset = source.indexOf(expression) + expression.length
+                val tab = TabBufferItem(path, main.name, "java", source, offset, true)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+                var found = false
+                do {
+                    val result = client.query(project, tab, listOf(tab), true)
+                    found = result?.candidates?.any { it.label.startsWith(expected) } == true
+                    if (!found) Thread.sleep(2000)
+                } while (!found && android.os.SystemClock.elapsedRealtime() < deadline)
+                assertTrue("JDT LS did not suggest $expected in the Android template", found)
+                report.accept("JDT LS completion verified: $expected")
+            }
+        }
     }
 }

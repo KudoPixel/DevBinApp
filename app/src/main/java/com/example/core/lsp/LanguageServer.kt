@@ -23,8 +23,8 @@ enum class LanguageServer(val packageName: String, val title: String, val descri
             JAVA -> {
                 val key = MessageDigest.getInstance("SHA-256").digest(project.canonicalPath.toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it.toInt() and 255) }
-                val data = File(files, "home/.cache/devbin/lsp/jdtls/$key").apply { mkdirs() }
-                listOf("-data", data.absolutePath, "--jvm-arg=-Xmx768m")
+                val data = File(files, "home/.cache/devbin/lsp/jdtls/v2/$key").apply { mkdirs() }
+                listOf("-data", data.absolutePath, "--jvm-arg=-Xmx768m", "--jvm-arg=-Djava.lsp.joinOnCompletion=true")
             }
             PYTHON, TYPESCRIPT -> listOf("--stdio")
             SHELL -> listOf("start")

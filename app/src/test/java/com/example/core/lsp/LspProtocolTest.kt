@@ -50,6 +50,18 @@ class LspProtocolTest {
         }
     }
 
+    @Test fun defaultSuggestionEngineIsLsp() {
+        assertEquals(com.example.core.completion.CompletionEngineMode.LSP, com.example.core.completion.CompletionEngineMode.fromPreference(null))
+    }
+
+    @Test fun internalCompletionIgnoresStringAndCommentContents() {
+        val engine = com.example.core.completion.JavaCompletionEngine()
+        for (source in listOf("setText(\"Hi", "// Hi", "/* Hi", "'x")) {
+            assertTrue(engine.suggest(source, source.length, emptyList(), true).isEmpty())
+        }
+        assertTrue(com.example.core.completion.JavaCompletionEngine.isCodePosition("setText(\"Hi\");", 14))
+    }
+
     @Test fun allSupportedExtensionsMapToLuminaServers() {
         assertEquals(LanguageServer.JAVA, LanguageServer.forExtension("java"))
         assertEquals(LanguageServer.XML, LanguageServer.forExtension("xml"))
