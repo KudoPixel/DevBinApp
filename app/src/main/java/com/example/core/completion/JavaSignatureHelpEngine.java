@@ -110,7 +110,7 @@ public final class JavaSignatureHelpEngine {
     public static final class Signature {
         public final String methodLabel, returnType;
         public final List<String> parameters;
-        Signature(String label, String returnType, List<String> parameters) {
+        public Signature(String label, String returnType, List<String> parameters) {
             this.methodLabel = label; this.returnType = returnType;
             this.parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
         }
@@ -129,6 +129,17 @@ public final class JavaSignatureHelpEngine {
             this.call = call; this.signatures = Collections.unmodifiableList(new ArrayList<>(signatures));
             this.preferredIndex = preferredIndex;
         }
+    }
+
+    public static Help fromLanguageServer(String source, int cursor, List<Signature> signatures,
+            int preferred, int activeParameter) {
+        if (signatures.isEmpty()) return null;
+        int index = Math.max(0, Math.min(preferred, signatures.size() - 1));
+        Call parsed = new JavaSignatureHelpEngine().findCall(source, cursor);
+        Call call = parsed == null
+                ? new Call(signatures.get(index).methodLabel, cursor, cursor, Math.max(0, activeParameter))
+                : new Call(parsed.name, parsed.nameEnd, parsed.openOffset, Math.max(0, activeParameter));
+        return new Help(call, signatures, index);
     }
 
     /** Parses existing symbol signatures without guessing missing parameter names. */

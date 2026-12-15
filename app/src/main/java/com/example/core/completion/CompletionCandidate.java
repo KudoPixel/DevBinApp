@@ -5,7 +5,7 @@ package com.example.core.completion;
  * Responsibility: Represent a ranked completion suggestion, its text insertion payload,
  * and an optional fully-qualified class name (FQCN) for automatic import injection.
  */
-public final class CompletionCandidate implements Comparable<CompletionCandidate> {
+public class CompletionCandidate implements Comparable<CompletionCandidate> {
     private final String label;
     private final String insertText;
     private final String detailSignature;
