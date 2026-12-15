@@ -43,6 +43,18 @@ class LspProtocolTest {
         assertNull(candidate.applyTo(source, 12))
     }
 
+    @Test fun snippetCompletionPreservesArgumentCaret() {
+        val source = "greetingText.setT"
+        val snippet = "setText(" + '$' + "{1:text})" + '$' + "0"
+        val item = json("label" to "setText(CharSequence)", "kind" to 2,
+            "insertTextFormat" to 2, "insertText" to snippet)
+        val candidate = LspEdits.completion(source, source.length, JSONArray().put(item))
+            .single() as LspCompletionCandidate
+        val edited = candidate.applyTo(source, source.length)!!
+        assertEquals("greetingText.setText(text)", edited.text)
+        assertEquals("greetingText.setText(".length, edited.cursor)
+    }
+
     @Test fun workspaceEditsAreAppliedInOriginalCoordinates() {
         assertEquals("AbC", LspEdits.applyAll("abc", listOf(LspEdit(0, 1, "A"), LspEdit(2, 3, "C"))))
         assertThrows(IllegalArgumentException::class.java) {

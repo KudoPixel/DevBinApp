@@ -166,8 +166,12 @@ internal object LspEdits {
 internal class LspCompletionCandidate(
     label: String, insert: String, detail: String, kind: SuggestionKind,
     private val source: String, private val cursor: Int,
-    private val primary: LspEdit, private val additional: List<LspEdit>, rank: Int
-) : CompletionCandidate(label, insert, detail, "LSP", kind, 0, 1000 - rank) {
+    private val primary: LspEdit, private val additional: List<LspEdit>, rank: Int,
+    private val caretBack: Int
+) : CompletionCandidate(label, insert, detail, "LSP", kind, caretBack, 1000 - rank) {
     fun applyTo(text: String, offset: Int): LspEditedText? =
-        if (text == source && cursor == offset) runCatching { LspEdits.apply(text, primary, additional) }.getOrNull() else null
+        if (text == source && cursor == offset) runCatching {
+            val edited = LspEdits.apply(text, primary, additional)
+            edited.copy(cursor = (edited.cursor - caretBack).coerceIn(0, edited.text.length))
+        }.getOrNull() else null
 }
