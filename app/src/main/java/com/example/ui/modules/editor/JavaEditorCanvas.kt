@@ -1,5 +1,7 @@
 package com.example.ui.modules.editor
 
+import com.example.core.lsp.LanguageAction
+
 import com.example.ui.theme.DevBinDimensions
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.MoreVert
@@ -212,7 +214,9 @@ fun JavaEditorCanvas(
     onHeaderBarVisibilityChange: (Boolean) -> Unit = {},
     focusMode: Boolean = false,
     onToggleFocusMode: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    languageActionsEnabled: Boolean = false,
+    onLanguageAction: (LanguageAction) -> Unit = {}
 ) {
     val syntaxTransformation = remember { JavaSyntaxVisualTransformation() }
     val liveFormatter = remember { JavaSourceFormatter() }
@@ -918,7 +922,9 @@ fun JavaEditorCanvas(
             onRedo = onRedo,
             onTriggerCompletion = onTriggerCompletion,
             onFormatCode = onFormatCode,
-            onResetZoom = onResetZoom
+            onResetZoom = onResetZoom,
+            languageActionsEnabled = languageActionsEnabled,
+            onLanguageAction = onLanguageAction
         )
     }
 }

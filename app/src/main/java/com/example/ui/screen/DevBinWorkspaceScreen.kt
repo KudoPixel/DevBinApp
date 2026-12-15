@@ -41,6 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.modules.editor.JavaEditorCanvas
+import com.example.ui.modules.editor.LanguageActionDialog
+import com.example.ui.modules.editor.RenameSymbolDialog
+import com.example.core.lsp.LanguageAction
+import com.example.core.lsp.LanguageServer
 import com.example.ui.modules.filemanager.BottomFileManagerSheet
 import com.example.ui.modules.layoutdesigner.XmlLayoutDesignerScreen
 import com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer
@@ -69,6 +73,15 @@ fun DevBinWorkspaceScreen(
     var isHeaderBarVisible by remember { mutableStateOf(true) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var focusMode by remember { mutableStateOf(false) }
+    var renameDialog by remember(state.activeTabId) { mutableStateOf(false) }
+    if (renameDialog) RenameSymbolDialog(onDismiss = { renameDialog = false }, onRename = { name ->
+        renameDialog = false
+        ideViewModel.requestLanguageAction(LanguageAction.RENAME, name)
+    })
+    state.languagePanel?.let { panel ->
+        LanguageActionDialog(panel, ideViewModel::dismissLanguagePanel,
+            ideViewModel::openLanguageLocation, ideViewModel::applyLanguageChoice)
+    }
 
     Column(
         modifier = Modifier
@@ -265,6 +278,13 @@ fun DevBinWorkspaceScreen(
                                         onAcceptCompletion = ideViewModel::acceptCompletionCandidate,
                                         onDismissCompletion = ideViewModel::dismissCompletion,
                                         onTriggerCompletion = ideViewModel::triggerCodeCompletion,
+                                        languageActionsEnabled = state.openTabs.firstOrNull { it.id == state.activeTabId }?.let {
+                                            LanguageServer.forExtension(it.extension) in state.languagePackagesInstalled
+                                        } == true,
+                                        onLanguageAction = { action ->
+                                            if (action == LanguageAction.RENAME) renameDialog = true
+                                            else ideViewModel.requestLanguageAction(action)
+                                        },
                                         onOpenFileManager = { ideViewModel.setFileManagerOpen(open = true, page = 0) },
                                         onSaveActiveFile = ideViewModel::saveActiveFile,
                                         onSaveAllFiles = ideViewModel::saveAllOpenFiles,

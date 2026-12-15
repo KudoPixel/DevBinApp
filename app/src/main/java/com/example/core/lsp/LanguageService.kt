@@ -71,6 +71,79 @@ internal class LanguageService(
         }
     }
 
+    @Synchronized fun action(project: File, active: TabBufferItem, tabs: List<TabBufferItem>,
+        action: LanguageAction, argument: String): LanguagePanel {
+        val ready = query(project, active, tabs, false)
+        val current = session
+        if (ready == null || current == null) return LanguagePanel(action.title, "Language server unavailable")
+        if (!current.supports(action.capability)) return LanguagePanel(action.title, "This language server does not support the operation")
+        return try {
+            val target = uri(current.root, active.id) ?: error("Document is outside the project")
+            val position = LspEdits.position(active.content, active.cursorIndex)
+            val params = json("textDocument" to json("uri" to target), "position" to position)
+            when (action) {
+                LanguageAction.REFERENCES -> params.put("context", json("includeDeclaration" to true))
+                LanguageAction.RENAME -> params.put("newName", argument)
+                LanguageAction.FIXES -> {
+                    params.remove("position")
+                    params.put("range", json("start" to position, "end" to position))
+                    params.put("context", json("diagnostics" to current.diagnosticsAt(target, position)))
+                }
+                LanguageAction.FORMAT -> {
+                    params.remove("position")
+                    params.put("options", json("tabSize" to 4, "insertSpaces" to true))
+                }
+                else -> Unit
+            }
+            val result = current.rpc.request(action.method, params, 15)
+            fun source(path: String): String? = tabs.firstOrNull { it.id == path }?.content
+                ?: File(current.root, path).takeIf { it.isFile && it.length() <= 2_000_000 }?.readText()
+            fun changes(edit: JSONObject): List<LanguageFileChange> {
+                current.validateVersions(edit)
+                return LspActions.workspaceChanges(current.root, edit, ::source)
+            }
+            when (action) {
+                LanguageAction.HOVER -> LanguagePanel(action.title, LspActions.hover(result).ifEmpty { "No information available" })
+                LanguageAction.DEFINITION, LanguageAction.REFERENCES -> {
+                    val locations = LspActions.locations(current.root, result)
+                    LanguagePanel(action.title, if (locations.isEmpty()) "No locations in the current project" else "${locations.size} locations", locations)
+                }
+                LanguageAction.RENAME -> {
+                    val edit = result as? JSONObject
+                    val files = if (edit == null) emptyList() else changes(edit)
+                    LanguagePanel(action.title, if (files.isEmpty()) "No changes" else "Review changes before applying",
+                        choices = if (files.isEmpty()) emptyList() else listOf(LanguageChoice("Rename to $argument", files)))
+                }
+                LanguageAction.FORMAT -> {
+                    val edits = result as? JSONArray ?: JSONArray()
+                    val files = changes(json("changes" to json(target to edits)))
+                    LanguagePanel(action.title, if (files.isEmpty()) "No changes" else "Review formatting changes",
+                        choices = if (files.isEmpty()) emptyList() else listOf(LanguageChoice("Format document", files)))
+                }
+                LanguageAction.FIXES -> {
+                    val values = result as? JSONArray ?: JSONArray()
+                    val choices = (0 until minOf(values.length(), 100)).mapNotNull { i ->
+                        runCatching {
+                            val item = values.getJSONObject(i)
+                            if (item.has("disabled") || item.has("command")) return@runCatching null
+                            var edit = item.optJSONObject("edit")
+                            if (edit == null && item.has("data") && current.supportsResolveCodeAction()) {
+                                val resolved = current.rpc.request("codeAction/resolve", item, 5) as? JSONObject
+                                if (resolved?.has("command") == true) return@runCatching null
+                                edit = resolved?.optJSONObject("edit")
+                            }
+                            val files = edit?.let(::changes).orEmpty()
+                            if (files.isEmpty()) null else LanguageChoice(item.getString("title"), files)
+                        }.getOrNull()
+                    }
+                    LanguagePanel(action.title, if (choices.isEmpty()) "No supported text-edit actions" else "Choose an action to review", choices = choices)
+                }
+            }
+        } catch (e: Exception) {
+            LanguagePanel(action.title, e.message ?: "Language server request failed")
+        }
+    }
+
     @Synchronized fun reset() {
         stopSession()
         failedKey = ""
@@ -98,6 +171,7 @@ internal class LanguageService(
 
     private inner class Session(val root: File, val server: LanguageServer) : AutoCloseable {
         private val documents = ConcurrentHashMap<String, Document>()
+        private val rawDiagnostics = ConcurrentHashMap<String, JSONArray>()
         private var version = 0
         private var capabilities = JSONObject()
         private var syncKind = 1
@@ -120,6 +194,9 @@ internal class LanguageService(
                         "synchronization" to json("didSave" to true),
                         "completion" to json("completionItem" to json("snippetSupport" to false)),
                         "publishDiagnostics" to json("versionSupport" to true),
+                        "codeAction" to json("codeActionLiteralSupport" to json(
+                            "codeActionKind" to json("valueSet" to JSONArray(listOf("", "quickfix", "refactor", "source")))),
+                            "resolveSupport" to json("properties" to JSONArray().put("edit"))),
                         "signatureHelp" to json("signatureInformation" to json("parameterInformation" to json("labelOffsetSupport" to true)))
                     )
                 ),
@@ -147,6 +224,7 @@ internal class LanguageService(
             for (old in documents.keys.toList()) {
                 if (old !in wanted) {
                     documents.remove(old)
+                    rawDiagnostics.remove(old)
                     rpc.notify("textDocument/didClose", json("textDocument" to json("uri" to old)))
                 }
             }
@@ -159,6 +237,7 @@ internal class LanguageService(
                         "uri" to uri, "languageId" to LanguageServer.languageId(tab.extension),
                         "version" to doc.version, "text" to tab.content)))
                 } else if (old.tab.content != tab.content) {
+                    rawDiagnostics.remove(uri)
                     if (syncKind == 0) {
                         rpc.notify("textDocument/didClose", json("textDocument" to json("uri" to uri)))
                         val doc = Document(tab, uri, ++version)
@@ -196,6 +275,7 @@ internal class LanguageService(
             val doc = documents[normalized] ?: return
             if (params.has("version") && !params.isNull("version") && params.optInt("version") != doc.version) return
             val values = params.optJSONArray("diagnostics") ?: JSONArray()
+            rawDiagnostics[normalized] = values
             val diagnostics = (0 until minOf(values.length(), 500)).mapNotNull { i ->
                 runCatching {
                     val item = values.getJSONObject(i)
@@ -209,6 +289,33 @@ internal class LanguageService(
                 }.getOrNull()
             }
             onDiagnostics(root, doc.tab.id, doc.tab.content, diagnostics)
+        }
+
+        fun diagnosticsAt(uri: String, position: JSONObject): JSONArray {
+            val values = rawDiagnostics[uri] ?: return JSONArray()
+            val line = position.getInt("line")
+            return JSONArray().apply {
+                for (i in 0 until values.length()) {
+                    val item = values.optJSONObject(i) ?: continue
+                    val range = item.optJSONObject("range") ?: continue
+                    val start = range.optJSONObject("start") ?: continue
+                    val end = range.optJSONObject("end") ?: continue
+                    if (line in start.getInt("line")..end.getInt("line")) put(item)
+                }
+            }
+        }
+
+        fun supportsResolveCodeAction(): Boolean =
+            capabilities.optJSONObject("codeActionProvider")?.optBoolean("resolveProvider") == true
+
+        fun validateVersions(edit: JSONObject) {
+            val changes = edit.optJSONArray("documentChanges") ?: return
+            for (i in 0 until changes.length()) {
+                val doc = changes.getJSONObject(i).optJSONObject("textDocument") ?: continue
+                if (!doc.has("version") || doc.isNull("version")) continue
+                val uri = fileUri(File(java.net.URI(doc.getString("uri"))))
+                require(documents[uri]?.version == doc.getInt("version")) { "Document changed since server analysis" }
+            }
         }
 
         private fun serverRequest(method: String, params: JSONObject): Any? = when (method) {
@@ -237,6 +344,7 @@ internal class LanguageService(
             }
             runCatching { rpc.close() }
             documents.clear()
+            rawDiagnostics.clear()
         }
     }
 

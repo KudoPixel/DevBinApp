@@ -1,5 +1,7 @@
 package com.example.ui.modules.editor
 
+import com.example.core.lsp.LanguageAction
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -200,7 +202,9 @@ internal fun BottomWorkspaceBar(
     onRedo: () -> Unit,
     onTriggerCompletion: () -> Unit,
     onFormatCode: () -> Unit,
-    onResetZoom: () -> Unit
+    onResetZoom: () -> Unit,
+    languageActionsEnabled: Boolean = false,
+    onLanguageAction: (LanguageAction) -> Unit = {}
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     // Fixed touch cells with a weighted status region; optional actions go into overflow.
@@ -258,6 +262,14 @@ internal fun BottomWorkspaceBar(
                             onClick = { menuOpen = false; onTriggerCompletion() })
                         DropdownMenuItem(text = { Text("Format code") }, enabled = hasActiveFile,
                             onClick = { menuOpen = false; onFormatCode() })
+                        if (languageActionsEnabled) {
+                            LanguageAction.entries.forEach { action ->
+                                DropdownMenuItem(text = { Text(action.title) }, onClick = {
+                                    menuOpen = false
+                                    onLanguageAction(action)
+                                })
+                            }
+                        }
                         DropdownMenuItem(text = { Text("Reset zoom ($zoomPercent%)") }, enabled = hasActiveFile,
                             onClick = { menuOpen = false; onResetZoom() },
                             modifier = Modifier.testTag("zoom_reset_badge"))

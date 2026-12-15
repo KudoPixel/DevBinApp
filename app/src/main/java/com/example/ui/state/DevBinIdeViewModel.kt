@@ -7,6 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.analyzer.AnalysisSnapshot
 import com.example.core.analyzer.CodeDiagnostic
 import com.example.core.lsp.LanguageServer
+import com.example.core.lsp.LanguageAction
+import com.example.core.lsp.LanguagePanel
+import com.example.core.lsp.LanguageChoice
+import com.example.core.lsp.LanguageLocation
+import com.example.core.lsp.LspEdits
 import com.example.core.lsp.LanguageService
 import com.example.core.lsp.LspCompletionCandidate
 import com.example.core.toolchain.packages.ToolchainPackageManager
@@ -109,6 +114,8 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private val editorAnalysisCache = EditorAnalysisCache()
     private val languageMutex = Mutex()
     private var languageJob: Job? = null
+    private var languageActionJob: Job? = null
+    private var languagePanelRoot: File? = null
     private var languagePackageBusy: Set<LanguageServer> = emptySet()
     private data class LanguageDiagnostics(val root: File, val tab: String, val text: String, val issues: List<CodeDiagnostic>)
     private var languageDiagnostics: LanguageDiagnostics? = null
@@ -279,6 +286,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun closeActiveProject() {
+        dismissLanguagePanel()
         if (storageModule.hasActiveProject()) {
             for (tab in tabManager.tabsSnapshot) {
                 if (tab.isModified) {
@@ -2121,6 +2129,75 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun requestLanguageAction(action: LanguageAction, argument: String = "") {
+        val active = tabManager.activeTab ?: return
+        val root = storageModule.activeProjectRootDir ?: return
+        if (action == LanguageAction.RENAME && argument.isBlank()) return
+        val tabs = tabManager.tabsSnapshot
+        languageActionJob?.cancel()
+        languageJob?.cancel()
+        languagePanelRoot = root
+        _uiState.value = _uiState.value.copy(languagePanel = LanguagePanel(action.title, "Waiting for language server…"))
+        languageActionJob = viewModelScope.launch {
+            val result = languageMutex.withLock {
+                withContext(Dispatchers.IO) { languageService.action(root, active, tabs, action, argument) }
+            }
+            val current = tabManager.activeTab
+            if (storageModule.activeProjectRootDir != root || current?.id != active.id ||
+                current.content != active.content || current.cursorIndex != active.cursorIndex) {
+                dismissLanguagePanel()
+                return@launch
+            }
+            _uiState.value = _uiState.value.copy(languagePanel = result)
+        }
+    }
+
+    fun dismissLanguagePanel() {
+        languageActionJob?.cancel()
+        languagePanelRoot = null
+        _uiState.value = _uiState.value.copy(languagePanel = null)
+    }
+
+    fun openLanguageLocation(location: LanguageLocation) {
+        if (languagePanelRoot != storageModule.activeProjectRootDir) return
+        dismissLanguagePanel()
+        openFileInTab(location.path)
+        val tab = tabManager.activeTab ?: return
+        if (tab.id != location.path) return
+        val offset = runCatching {
+            LspEdits.offset(tab.content, com.example.core.lsp.json("line" to location.line, "character" to location.column))
+        }.getOrDefault(0)
+        tabManager.updateActiveBuffer(tab.content, offset)
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
+    fun applyLanguageChoice(choice: LanguageChoice) {
+        val root = storageModule.activeProjectRootDir ?: return
+        if (languagePanelRoot != root) return
+        val currentTabs = tabManager.tabsSnapshot.associateBy { it.id }
+        val valid = choice.changes.all { change ->
+            val file = runCatching { File(root, change.path).canonicalFile }.getOrNull()
+            file != null && file.isFile && file.path.startsWith(root.canonicalPath + File.separator) &&
+                (currentTabs[change.path]?.content ?: storageModule.readFile(change.path)) == change.before
+        }
+        if (!valid) {
+            _uiState.value = _uiState.value.copy(languagePanel = LanguagePanel(choice.title, "Files changed; request the action again"))
+            return
+        }
+        val previous = tabManager.activeTabId
+        // Keep edits in undoable editor buffers. Save uses the existing storage pipeline.
+        for (change in choice.changes) {
+            val node = storageModule.getNode(change.path) ?: continue
+            val oldTab = currentTabs[change.path]
+            tabManager.openOrSelectTab(change.path, node.name, node.extension, change.before)
+            tabManager.updateActiveBuffer(change.after, (oldTab?.cursorIndex ?: 0).coerceAtMost(change.after.length))
+        }
+        tabManager.selectTab(previous)
+        dismissLanguagePanel()
+        transientBanner = "${choice.changes.size} file(s) updated. Save to persist changes."
+        syncState(computeCompletions = false, forceCompletions = false)
+    }
+
     fun changeLanguagePackage(server: LanguageServer, install: Boolean) {
         if (languagePackageBusy.isNotEmpty()) return
         val files = getApplication<Application>().filesDir
@@ -2157,6 +2234,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        languageActionJob?.cancel()
         languageJob?.cancel()
         Thread({ languageService.close() }, "devbin-lsp-close").apply { isDaemon = true; start() }
         super.onCleared()
@@ -2379,6 +2457,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             signatureHelp = if (sameEditorPosition && isLanguageTab) oldState.signatureHelp else null,
             languagePackagesInstalled = LanguageServer.entries.filter { it.installed(getApplication<Application>().filesDir) }.toSet(),
             languagePackagesBusy = languagePackageBusy,
+            languagePanel = oldState.languagePanel.takeIf { languagePanelRoot == storageModule.activeProjectRootDir },
             directoryNodes = directNodes,
             fileSearchQuery = currentSearchQuery,
             isFileManagerOpen = isFileSheetVisible,

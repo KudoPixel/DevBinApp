@@ -64,6 +64,21 @@ internal object LspEdits {
         return LspEditedText(result.toString(), primary.start + primary.text.length + shift)
     }
 
+    fun applyAll(source: String, edits: List<LspEdit>): String {
+        val ordered = edits.sortedWith(compareBy<LspEdit> { it.start }.thenBy { it.end })
+        var previousEnd = 0
+        var previousStart = -1
+        for (edit in ordered) {
+            require(edit.start >= previousEnd && edit.end in edit.start..source.length)
+            require(edit.start != previousStart) { "Ambiguous overlapping edits" }
+            previousStart = edit.start
+            previousEnd = edit.end
+        }
+        val result = StringBuilder(source)
+        ordered.asReversed().forEach { result.replace(it.start, it.end, it.text) }
+        return result.toString()
+    }
+
     fun prefixStart(text: String, cursor: Int): Int {
         var start = cursor.coerceIn(0, text.length)
         while (start > 0 && (Character.isJavaIdentifierPart(text[start - 1]) || text[start - 1] == '-')) start--
