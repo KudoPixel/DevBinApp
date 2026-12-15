@@ -2,7 +2,7 @@ name: Android Integration Test
 
 on:
   push:
-    branches: [feature/lumina-v2]
+    branches: [feature/lumina-v2, feature/language-servers]
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -107,6 +107,9 @@ jobs:
 
       - name: Build DevBin and instrumentation APK
         run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Test LSP framing and text edits
+        run: gradle :app:testDebugUnitTest --tests com.example.core.lsp.LspProtocolTest --no-daemon --stacktrace
 
       - name: Resolve emulator cache identity
         run: |

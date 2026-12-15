@@ -2143,7 +2143,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.IO) { languageService.action(root, active, tabs, action, argument) }
             }
             val current = tabManager.activeTab
-            if (storageModule.activeProjectRootDir != root || current?.id != active.id ||
+            if (storageModule.activeProjectRootDir != root || current == null || current.id != active.id ||
                 current.content != active.content || current.cursorIndex != active.cursorIndex) {
                 dismissLanguagePanel()
                 return@launch
@@ -2175,9 +2175,11 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val root = storageModule.activeProjectRootDir ?: return
         if (languagePanelRoot != root) return
         val currentTabs = tabManager.tabsSnapshot.associateBy { it.id }
+        val nodes = choice.changes.associate { it.path to storageModule.getNode(it.path) }
         val valid = choice.changes.all { change ->
             val file = runCatching { File(root, change.path).canonicalFile }.getOrNull()
-            file != null && file.isFile && file.path.startsWith(root.canonicalPath + File.separator) &&
+            nodes[change.path]?.isDirectory == false && file != null && file.isFile &&
+                file.path.startsWith(root.canonicalPath + File.separator) &&
                 (currentTabs[change.path]?.content ?: storageModule.readFile(change.path)) == change.before
         }
         if (!valid) {
@@ -2187,7 +2189,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val previous = tabManager.activeTabId
         // Keep edits in undoable editor buffers. Save uses the existing storage pipeline.
         for (change in choice.changes) {
-            val node = storageModule.getNode(change.path) ?: continue
+            val node = checkNotNull(nodes[change.path])
             val oldTab = currentTabs[change.path]
             tabManager.openOrSelectTab(change.path, node.name, node.extension, change.before)
             tabManager.updateActiveBuffer(change.after, (oldTab?.cursorIndex ?: 0).coerceAtMost(change.after.length))

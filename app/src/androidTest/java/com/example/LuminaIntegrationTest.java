@@ -112,6 +112,7 @@ public class LuminaIntegrationTest {
         assertNotNull("Generated APK manifest is invalid", info);
         assertEquals(blueprint.getPackageName(), info.packageName);
         report("APK generated: " + apk.getAbsolutePath() + " (" + apk.length() + " bytes)");
+        LanguageServerValidation.verify(files, project, LuminaIntegrationTest::report);
     }
 
     private static void checkCommand(File files, File executable, String argument) throws Exception {

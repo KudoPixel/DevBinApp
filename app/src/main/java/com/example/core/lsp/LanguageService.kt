@@ -38,7 +38,7 @@ internal class LanguageService(
             return null
         }
         val root = project.canonicalFile
-        val uri = uri(root, active.id) ?: return null
+        val uri = uri(root, active.id) ?: run { stopSession(); return null }
         val key = root.path + ":" + server.packageName
         if (key == failedKey && android.os.SystemClock.elapsedRealtime() < retryAt) return null
         try {
@@ -61,6 +61,7 @@ internal class LanguageService(
                 val response = runCatching { current.rpc.request("textDocument/signatureHelp", params, 3) }.getOrNull() as? JSONObject
                 signature(content, active.cursorIndex, response)
             } else null
+            check(current.rpc.alive) { "Language server disconnected" }
             return Result(content.substring(LspEdits.prefixStart(content, active.cursorIndex), active.cursorIndex), candidates, signature)
         } catch (e: Exception) {
             stopSession()
@@ -176,7 +177,20 @@ internal class LanguageService(
         private var capabilities = JSONObject()
         private var syncKind = 1
         private val folder = json("uri" to fileUri(root), "name" to root.name)
-        private val settings = json("java" to json("import" to json("gradle" to json("enabled" to true))))
+        private val settings = run {
+            val gradle = listOf(File(ToolchainProcessBuilder.luminaRoot(files), "lib/gradle"),
+                File(files, ToolchainProcessBuilder.TOOLS_DIR_NAME + "/" + ToolchainProcessBuilder.GRADLE_REL_PATH))
+                .firstOrNull { File(it, "bin/gradle").isFile }
+            val gradleSettings = json("enabled" to true,
+                "java" to json("home" to ToolchainProcessBuilder.resolveJavaHomeDir(files).absolutePath))
+            if (gradle != null) {
+                gradleSettings.put("home", gradle.absolutePath)
+                gradleSettings.put("wrapper", json("enabled" to false))
+            }
+            json("java" to json("import" to json("gradle" to gradleSettings),
+                "jdt" to json("ls" to json("androidSupport" to json("enabled" to true))),
+                "signatureHelp" to json("enabled" to true)))
+        }
         private val process = ToolchainProcessBuilder.create(root, server.command(files, root)).start()
         val rpc = LspRpc(process, ::notification, ::serverRequest)
 
@@ -331,7 +345,7 @@ internal class LanguageService(
                     }
                 }
             }
-            "client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create", "window/showMessageRequest" -> null
+            "window/workDoneProgress/create", "window/showMessageRequest" -> null
             "workspace/applyEdit" -> json("applied" to false, "failureReason" to "Server-initiated edits require explicit user action")
             else -> throw UnsupportedOperationException(method)
         }

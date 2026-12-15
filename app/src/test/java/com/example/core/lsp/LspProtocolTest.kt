@@ -43,6 +43,13 @@ class LspProtocolTest {
         assertNull(candidate.applyTo(source, 12))
     }
 
+    @Test fun workspaceEditsAreAppliedInOriginalCoordinates() {
+        assertEquals("AbC", LspEdits.applyAll("abc", listOf(LspEdit(0, 1, "A"), LspEdit(2, 3, "C"))))
+        assertThrows(IllegalArgumentException::class.java) {
+            LspEdits.applyAll("abc", listOf(LspEdit(0, 2, "A"), LspEdit(1, 3, "B")))
+        }
+    }
+
     @Test fun allSupportedExtensionsMapToLuminaServers() {
         assertEquals(LanguageServer.JAVA, LanguageServer.forExtension("java"))
         assertEquals(LanguageServer.XML, LanguageServer.forExtension("xml"))
