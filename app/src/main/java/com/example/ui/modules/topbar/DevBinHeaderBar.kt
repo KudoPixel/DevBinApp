@@ -72,7 +72,8 @@ fun DevBinHeaderBar(
     onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onSelectProject: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLogcat: () -> Unit = {}
 ) {
     val isProjectOpen = hasActiveProject && projectName.isNotEmpty()
     var isMoreMenuExpanded by remember { mutableStateOf(false) }
@@ -227,7 +228,32 @@ fun DevBinHeaderBar(
                                         color = DarkGrayBorder.copy(alpha = 0.65f)
                                     )
 
-                                    // 2. Settings
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                isMoreMenuExpanded = false
+                                                onOpenLogcat()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                            .testTag("open_logcat_button"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Terminal,
+                                            contentDescription = null,
+                                            tint = TextMediumContrast,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("Logcat", style = MaterialTheme.typography.labelLarge.copy(
+                                            color = TextHighContrast, fontWeight = FontWeight.Medium))
+                                    }
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = DarkGrayBorder.copy(alpha = 0.65f)
+                                    )
+
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

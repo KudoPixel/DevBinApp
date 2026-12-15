@@ -9,6 +9,8 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -100,7 +102,9 @@ internal class LspRpc(
         send(message)
     }
 
-    fun request(method: String, params: JSONObject? = null, seconds: Long = 8): Any? {
+    fun request(method: String, params: JSONObject? = null, seconds: Long = 8,
+        isCancelled: () -> Boolean = { false }): Any? {
+        if (isCancelled()) throw CancellationException(method)
         val id = ids.incrementAndGet()
         val future = CompletableFuture<JSONObject>()
         pending[id] = future
@@ -108,7 +112,19 @@ internal class LspRpc(
             val message = json("jsonrpc" to "2.0", "id" to id, "method" to method)
             if (params != null) message.put("params", params)
             send(message)
-            val response = future.get(seconds, TimeUnit.SECONDS)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+            var received: JSONObject? = null
+            while (received == null) {
+                if (isCancelled()) throw CancellationException(method)
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) throw TimeoutException(method)
+                try {
+                    received = future.get(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)
+                } catch (_: TimeoutException) {
+                    // Poll cancellation without interrupting the transport or server session.
+                }
+            }
+            val response = checkNotNull(received)
             if (response.has("error")) throw IOException(response.getJSONObject("error").optString("message", method))
             return response.opt("result").takeUnless { it == JSONObject.NULL }
         } catch (e: Exception) {

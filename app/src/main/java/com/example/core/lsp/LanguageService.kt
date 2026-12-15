@@ -8,19 +8,22 @@ import com.example.core.toolchain.ToolchainProcessBuilder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** One active workspace/language session; a failed server never disables the internal editor. */
+/** Owns the active workspace/language session and document synchronization. */
 internal class LanguageService(
     private val files: File,
     private val onDiagnostics: (File, String, String, List<CodeDiagnostic>) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onStatus: (File, LanguageServer, String?) -> Unit = { _, _, _ -> }
 ) : AutoCloseable {
     data class Result(
         val prefix: String,
         val candidates: List<CompletionCandidate>,
-        val signature: JavaSignatureHelpEngine.Help?
+        val signature: JavaSignatureHelpEngine.Help?,
+        val ready: Boolean
     )
 
     private data class Document(val tab: TabBufferItem, val uri: String, val version: Int)
@@ -30,49 +33,89 @@ internal class LanguageService(
     @Volatile private var disposed = false
 
     @Synchronized fun query(project: File?, active: TabBufferItem?, tabs: List<TabBufferItem>,
-        complete: Boolean): Result? {
-        if (disposed) return null
+        complete: Boolean, isCancelled: () -> Boolean = { false }): Result? {
+        if (disposed || isCancelled()) return null
         val server = active?.let { LanguageServer.forExtension(it.extension) }
-        if (project == null || active == null || server == null || !server.installed(files)) {
+        if (project == null || active == null || server == null) {
             stopSession()
             return null
         }
+        if (!server.installed(files)) {
+            stopSession()
+            onStatus(project.canonicalFile, server, "${server.title} is not installed")
+            return null
+        }
         val root = project.canonicalFile
-        val uri = uri(root, active.id) ?: run { stopSession(); return null }
+        val uri = uri(root, active.id) ?: run {
+            stopSession()
+            onError("Document is outside the language server workspace: ${active.id}")
+            onStatus(root, server, "Language server document is outside the workspace")
+            return null
+        }
         val key = root.path + ":" + server.packageName
         if (key == failedKey && android.os.SystemClock.elapsedRealtime() < retryAt) return null
         try {
             var current = session
             if (current == null || current.root != root || current.server != server || !current.rpc.alive) {
                 stopSession()
+                onStatus(root, server, "Starting ${server.title}…")
+                android.util.Log.i("DevBinLSP", "Starting ${server.title} for ${root.path}")
                 current = Session(root, server)
                 session = current
                 current.initialize()
+                failedKey = ""
+                retryAt = 0L
             }
+            if (isCancelled()) return null
             current.sync(tabs, active)
             val content = active.content
             val position = LspEdits.position(content, active.cursorIndex)
             val params = json("textDocument" to json("uri" to uri), "position" to position)
             val candidates = if (complete && current.supports("completionProvider")) {
                 val response = try {
-                    current.rpc.request("textDocument/completion", params, if (server == LanguageServer.JAVA) 35 else 8)
+                    val completionParams = json("textDocument" to params.getJSONObject("textDocument"),
+                        "position" to position, "context" to json("triggerKind" to 1))
+                    current.rpc.request("textDocument/completion", completionParams,
+                        if (server == LanguageServer.JAVA) 35 else 8, isCancelled)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     onError(server.title + " completion: " + (e.cause?.message ?: e.message ?: "Request failed"))
                     null
                 }
-                LspEdits.completion(content, active.cursorIndex, response)
+                LspEdits.completion(content, active.cursorIndex, response).also {
+                    val count = when (response) {
+                        is JSONArray -> response.length()
+                        is JSONObject -> response.optJSONArray("items")?.length() ?: 0
+                        else -> 0
+                    }
+                    android.util.Log.d("DevBinLSP", "${server.title}: completion items=$count, accepted=${it.size}")
+                    if (it.isNotEmpty()) current.markReady()
+                }
             } else emptyList()
-            val signature = if (current.supports("signatureHelpProvider")) {
-                val response = runCatching { current.rpc.request("textDocument/signatureHelp", params, 3) }.getOrNull() as? JSONObject
+            if (isCancelled()) return null
+            val before = content.substring(0, active.cursorIndex)
+            val signature = if (current.supports("signatureHelpProvider") &&
+                before.lastIndexOf('(') > before.lastIndexOf(')')) {
+                val response = try {
+                    current.rpc.request("textDocument/signatureHelp", params, 3, isCancelled) as? JSONObject
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) { null }
                 signature(content, active.cursorIndex, response)
             } else null
             check(current.rpc.alive) { "Language server disconnected" }
-            return Result(content.substring(LspEdits.prefixStart(content, active.cursorIndex), active.cursorIndex), candidates, signature)
+            return Result(content.substring(LspEdits.prefixStart(content, active.cursorIndex), active.cursorIndex),
+                candidates, signature, current.ready)
+        } catch (_: CancellationException) {
+            return null
         } catch (e: Exception) {
             stopSession()
             failedKey = key
             retryAt = android.os.SystemClock.elapsedRealtime() + 15_000
-            onError("${server.title}: ${e.cause?.message ?: e.message ?: "Connection failed"}")
+            val message = "${server.title}: ${e.cause?.message ?: e.message ?: "Connection failed"}"
+            onError(message)
+            onStatus(root, server, message)
             return null
         }
     }
@@ -181,6 +224,16 @@ internal class LanguageService(
         private var version = 0
         private var capabilities = JSONObject()
         private var syncKind = 1
+        @Volatile var ready = false
+            private set
+
+        fun markReady() {
+            if (!ready) {
+                ready = true
+                onStatus(root, server, null)
+                android.util.Log.i("DevBinLSP", "${server.title} ready")
+            }
+        }
         private val folder = json("uri" to fileUri(root), "name" to root.name)
         private val settings = if (server == LanguageServer.JAVA) JdtProjectConfiguration.settings(files, root) else JSONObject()
         private val process = ToolchainProcessBuilder.create(root, server.command(files, root)).start()
@@ -213,8 +266,11 @@ internal class LanguageService(
             require(encoding == "utf-16") { "Unsupported LSP position encoding: $encoding" }
             syncKind = capabilities.optJSONObject("textDocumentSync")?.optInt("change", 0)
                 ?: capabilities.optInt("textDocumentSync", 0)
+            if (server == LanguageServer.JAVA && !ready) onStatus(root, server, "Indexing Java project…")
             rpc.notify("initialized", JSONObject())
             rpc.notify("workspace/didChangeConfiguration", json("settings" to settings))
+            if (server != LanguageServer.JAVA) markReady()
+            android.util.Log.i("DevBinLSP", "${server.title} initialized; completion=${supports("completionProvider")}")
         }
 
         fun supports(name: String): Boolean = when (val value = capabilities.opt(name)) {
@@ -224,7 +280,7 @@ internal class LanguageService(
         }
 
         fun sync(tabs: List<TabBufferItem>, active: TabBufferItem) {
-            val wanted = (tabs + active).distinctBy { it.id }
+            val wanted = (listOf(active) + tabs).distinctBy { it.id }
                 .filter { LanguageServer.forExtension(it.extension) == server }
                 .mapNotNull { tab -> uri(root, tab.id)?.let { it to tab } }.toMap()
             for (old in documents.keys.toList()) {
@@ -277,6 +333,14 @@ internal class LanguageService(
         private fun notification(method: String, params: JSONObject) {
             if (method == "window/logMessage" || method == "language/status") {
                 val message = params.optString("message")
+                if (method == "language/status") {
+                    when (params.optString("type")) {
+                        "ServiceReady" -> markReady()
+                        "Starting", "Message", "Started" -> if (!ready && message.isNotBlank())
+                            onStatus(root, server, message.take(160))
+                        "Error" -> if (!ready) onStatus(root, server, message.take(160))
+                    }
+                }
                 if (message.isNotBlank()) android.util.Log.d("DevBinLSP", server.title + ": " + message)
                 if (method == "window/logMessage" && params.optInt("type") == 1 && message.isNotBlank())
                     onError(server.title + ": " + message.take(2000))

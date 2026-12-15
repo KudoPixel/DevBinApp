@@ -37,6 +37,7 @@ data class DevBinWorkspaceUiState(
     val analysisSnapshot: AnalysisSnapshot = AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0),
     val scopeBreadcrumb: String = "",
     val completionEngineMode: CompletionEngineMode = CompletionEngineMode.LSP,
+    val languageStatus: String? = null,
     val completionPrefix: String = "",
     val completionCandidates: List<CompletionCandidate> = emptyList(),
     val signatureHelp: JavaSignatureHelpEngine.Help? = null,

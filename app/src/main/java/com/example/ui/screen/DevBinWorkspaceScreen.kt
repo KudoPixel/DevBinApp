@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.modules.editor.JavaEditorCanvas
+import com.example.ui.modules.logcat.AppLogcatScreen
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.modules.editor.LanguageActionDialog
 import com.example.ui.modules.editor.RenameSymbolDialog
 import com.example.core.lsp.LanguageAction
@@ -74,6 +76,7 @@ fun DevBinWorkspaceScreen(
     var isHeaderBarVisible by remember { mutableStateOf(true) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var focusMode by remember { mutableStateOf(false) }
+    var showLogcat by rememberSaveable { mutableStateOf(false) }
     var renameDialog by remember(state.activeTabId) { mutableStateOf(false) }
     if (renameDialog) RenameSymbolDialog(onDismiss = { renameDialog = false }, onRename = { name ->
         renameDialog = false
@@ -103,7 +106,9 @@ fun DevBinWorkspaceScreen(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            when (state.activeScreen) {
+            if (showLogcat) {
+                AppLogcatScreen(onNavigateBack = { showLogcat = false })
+            } else when (state.activeScreen) {
                 DevBinActiveScreen.TERMINAL -> {
                     DedicatedTerminalScreen(
                         onNavigateBack = ideViewModel::navigateBackFromTerminal
@@ -242,6 +247,7 @@ fun DevBinWorkspaceScreen(
                                             showXmlLayoutDesignerButton = isXmlLayoutActive,
                                             onOpenXmlLayoutDesigner = ideViewModel::openXmlLayoutDesignerScreen,
                                             onOpenTerminal = ideViewModel::openTerminalScreen,
+                                            onOpenLogcat = { showLogcat = true },
                                             onOpenSettings = ideViewModel::openSettingsScreen,
                                             onSelectProject = ideViewModel::openProjectBrowser
                                         )
@@ -270,7 +276,7 @@ fun DevBinWorkspaceScreen(
                                         completionPrefix = state.completionPrefix,
                                         completionCandidates = state.completionCandidates,
                                         signatureHelp = state.signatureHelp,
-                                        statusBannerMessage = state.statusBannerMessage,
+                                        statusBannerMessage = state.statusBannerMessage ?: state.languageStatus,
                                         onCodeAndCursorChange = ideViewModel::onCodeAndCursorEdited,
                                         onPinchZoom = ideViewModel::onPinchZoom,
                                         onResetZoom = ideViewModel::resetEditorZoom,
