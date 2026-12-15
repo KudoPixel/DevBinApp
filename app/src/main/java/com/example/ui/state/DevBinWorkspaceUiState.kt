@@ -1,6 +1,7 @@
 package com.example.ui.state
 
 import com.example.core.analyzer.AnalysisSnapshot
+import com.example.core.lsp.LanguageServer
 import com.example.core.buildchain.TerminalLogEntry
 import com.example.core.completion.CompletionCandidate
 import com.example.core.completion.JavaSignatureHelpEngine
@@ -36,6 +37,8 @@ data class DevBinWorkspaceUiState(
     val completionPrefix: String = "",
     val completionCandidates: List<CompletionCandidate> = emptyList(),
     val signatureHelp: JavaSignatureHelpEngine.Help? = null,
+    val languagePackagesInstalled: Set<LanguageServer> = emptySet(),
+    val languagePackagesBusy: Set<LanguageServer> = emptySet(),
     val directoryNodes: List<VfsNode> = emptyList(),
     val fileSearchQuery: String = "",
     val isFileManagerOpen: Boolean = false,

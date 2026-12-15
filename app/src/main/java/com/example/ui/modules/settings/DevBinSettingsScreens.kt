@@ -1,5 +1,7 @@
 package com.example.ui.modules.settings
 
+import com.example.core.lsp.LanguageServer
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -439,6 +441,9 @@ fun PackageManagerSettingsScreen(
     isGitInstalling: Boolean,
     onDownloadGit: () -> Unit,
     onDeleteGit: () -> Unit,
+    languagePackagesInstalled: Set<LanguageServer> = emptySet(),
+    languagePackagesBusy: Set<LanguageServer> = emptySet(),
+    onChangeLanguagePackage: (LanguageServer, Boolean) -> Unit = { _, _ -> },
     statusBannerMessage: String?,
     latestBuildLogLine: String?,
     onOpenBuildLogs: () -> Unit,
@@ -532,7 +537,20 @@ fun PackageManagerSettingsScreen(
             onDownload = onDownloadGit,
             onDelete = onDeleteGit
         )
-    )
+    ) + LanguageServer.entries.map { server ->
+        DownloadablePackageUiItem(
+            id = server.packageName,
+            title = server.title,
+            versionBadge = "Lumina",
+            description = server.description,
+            installPathBadge = "lumina • ${server.packageName}",
+            accentColor = FlatPurple,
+            isInstalled = server in languagePackagesInstalled,
+            isInstalling = server in languagePackagesBusy,
+            onDownload = { onChangeLanguagePackage(server, true) },
+            onDelete = { onChangeLanguagePackage(server, false) }
+        )
+    }
 
     val installedCount = packages.count { it.isInstalled }
 

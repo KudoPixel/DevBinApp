@@ -5,6 +5,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.analyzer.AnalysisSnapshot
+import com.example.core.analyzer.CodeDiagnostic
+import com.example.core.lsp.LanguageServer
+import com.example.core.lsp.LanguageService
+import com.example.core.lsp.LspCompletionCandidate
+import com.example.core.toolchain.packages.ToolchainPackageManager
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.example.core.analyzer.JavaCodeAnalyzer
 import com.example.core.buildchain.ProjectBuildToolchainModule
 import com.example.core.buildchain.TerminalLogEntry
@@ -100,6 +107,29 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     private var remoteQueryJob: Job? = null
     private var completionAnalysisJob: Job? = null
     private val editorAnalysisCache = EditorAnalysisCache()
+    private val languageMutex = Mutex()
+    private var languageJob: Job? = null
+    private var languagePackageBusy: Set<LanguageServer> = emptySet()
+    private data class LanguageDiagnostics(val root: File, val tab: String, val text: String, val issues: List<CodeDiagnostic>)
+    private var languageDiagnostics: LanguageDiagnostics? = null
+    private var localSnapshot = AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0)
+    private val languageService = LanguageService(application.filesDir,
+        onDiagnostics = { root, tab, text, issues ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val active = tabManager.activeTab
+                if (active != null && active.id == tab && active.content == text &&
+                    storageModule.activeProjectRootDir?.canonicalFile == root) {
+                    languageDiagnostics = LanguageDiagnostics(root, tab, text, issues)
+                    _uiState.value = _uiState.value.copy(analysisSnapshot = withLanguageDiagnostics(localSnapshot, active, root))
+                }
+            }
+        },
+        onError = { message ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDERR, "[LSP] $message"))
+            }
+        }
+    )
 
     private var transientBanner: String? = null
     private var isOpenJdk25Installing: Boolean = false
@@ -1854,10 +1884,17 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun acceptCompletionCandidate(candidate: CompletionCandidate) {
+        languageJob?.cancel()
         completionAnalysisJob?.cancel()
         val active = tabManager.activeTab ?: return
         val currentText = active.content
         val safeCursor = active.cursorIndex.coerceIn(0, currentText.length)
+        if (candidate is LspCompletionCandidate) {
+            val edit = candidate.applyTo(currentText, safeCursor) ?: return
+            tabManager.updateActiveBuffer(edit.text, edit.cursor)
+            syncEditorTypingStateAsync(computeCompletions = false, forceCompletions = false)
+            return
+        }
         val replaceStart = if (active.extension.equals("xml", ignoreCase = true)) {
             resourceCompletion.xmlContext(currentText, safeCursor)?.start ?: return
         } else {
@@ -1885,6 +1922,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun dismissCompletion() {
+        languageJob?.cancel()
         completionAnalysisJob?.cancel()
         _uiState.value = _uiState.value.copy(
             completionPrefix = "",
@@ -1976,7 +2014,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
 
         // Preserve only still-valid suggestions during a single identifier insertion.
         val previous = _uiState.value
-        val continuedPrefix = EditorAnalysisCache.continuedPrefix(previous, tabId, content, cursor, computeCompletions && isJavaTab)
+        val continuedPrefix = EditorAnalysisCache.continuedPrefix(previous, tabId, content, cursor, computeCompletions && isJavaTab && previous.completionCandidates.none { it is LspCompletionCandidate })
         _uiState.value = previous.copy(
             openTabs = openTabsSnapshot,
             activeTabId = tabManager.activeTabId,
@@ -1991,6 +2029,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             signatureHelp = if (isJavaTab && previous.activeTabId == tabId) previous.signatureHelp else null
         )
 
+        languageJob?.cancel()
         // 2. Compute AST analysis and dynamic code completion off the main thread
         completionAnalysisJob?.cancel()
         completionAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
@@ -2026,24 +2065,101 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
                 val latestActive = tabManager.activeTab
                 if (latestActive != null && latestActive.id == tabId && latestActive.content == content &&
                     latestActive.cursorIndex == cursor && storageModule.activeProjectRootDir == projectRoot) {
+                    localSnapshot = snapshot
+                    val mergedSnapshot = withLanguageDiagnostics(snapshot, latestActive, projectRoot)
                     val cur = _uiState.value
-                    if (cur.analysisSnapshot != snapshot ||
+                    if (cur.analysisSnapshot != mergedSnapshot ||
                         cur.scopeBreadcrumb != breadcrumb ||
                         cur.completionPrefix != prefix ||
                         cur.completionCandidates != candidates ||
                         cur.signatureHelp != signatureHelp
                     ) {
                         _uiState.value = cur.copy(
-                            analysisSnapshot = snapshot,
+                            analysisSnapshot = mergedSnapshot,
                             scopeBreadcrumb = breadcrumb,
                             completionPrefix = prefix,
                             completionCandidates = candidates,
                             signatureHelp = signatureHelp
                         )
                     }
+                    scheduleLanguage(active, projectRoot, openTabsSnapshot, computeCompletions || forceCompletions)
                 }
             }
         }
+    }
+
+    private fun withLanguageDiagnostics(snapshot: AnalysisSnapshot, tab: TabBufferItem?, project: File?): AnalysisSnapshot {
+        val remote = languageDiagnostics ?: return snapshot
+        if (tab == null || project?.canonicalFile != remote.root || tab.id != remote.tab || tab.content != remote.text) return snapshot
+        val diagnostics = (snapshot.diagnostics + remote.issues).distinctBy {
+            listOf(it.lineNumber, it.column, it.severity, it.message)
+        }
+        return AnalysisSnapshot(snapshot.packageName, snapshot.primaryTypeName, snapshot.symbols, diagnostics,
+            snapshot.lineCount, snapshot.braceBalance, snapshot.parenBalance)
+    }
+
+    private fun scheduleLanguage(active: TabBufferItem?, project: File?, tabs: List<TabBufferItem>, complete: Boolean) {
+        languageJob?.cancel()
+        languageJob = viewModelScope.launch {
+            if (complete) kotlinx.coroutines.delay(120)
+            val result = languageMutex.withLock {
+                withContext(Dispatchers.IO) { languageService.query(project, active, tabs, complete) }
+            } ?: return@launch
+            val latest = tabManager.activeTab
+            if (active == null || latest == null || latest.id != active.id || latest.content != active.content ||
+                latest.cursorIndex != active.cursorIndex || storageModule.activeProjectRootDir != project) return@launch
+            val state = _uiState.value
+            val candidates = if (complete && result.candidates.isNotEmpty()) {
+                // Preserve Android resource suggestions and internal fallback entries, without duplicates.
+                (result.candidates + state.completionCandidates).distinctBy { it.label to it.insertText }.take(80)
+            } else state.completionCandidates
+            _uiState.value = state.copy(
+                completionCandidates = candidates,
+                completionPrefix = if (complete && result.candidates.isNotEmpty()) result.prefix else state.completionPrefix,
+                signatureHelp = result.signature ?: state.signatureHelp
+            )
+        }
+    }
+
+    fun changeLanguagePackage(server: LanguageServer, install: Boolean) {
+        if (languagePackageBusy.isNotEmpty()) return
+        val files = getApplication<Application>().filesDir
+        languagePackageBusy = setOf(server)
+        languageJob?.cancel()
+        languageDiagnostics = null
+        _uiState.value = _uiState.value.copy(languagePackagesBusy = languagePackageBusy)
+        appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.COMMAND,
+            "${if (install) "Install" else "Remove"} ${server.packageName}"))
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    languageMutex.withLock {
+                        languageService.reset()
+                        val manager = ToolchainPackageManager.getInstance()
+                        if (install) {
+                            manager.installPackage(files, server.packageName) { line ->
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    appendToBuildLog(TerminalLogEntry(TerminalLogEntry.LineKind.STDOUT, "[${server.packageName}] $line"))
+                                }
+                            }
+                            check(server.installed(files)) { "Language server executable missing" }
+                        } else check(manager.uninstallPackage(files, server.packageName)) { "Package removal failed" }
+                    }
+                }
+            }
+            languagePackageBusy = emptySet()
+            transientBanner = if (result.isSuccess) "${server.title} ${if (install) "installed" else "removed"}"
+                else "${server.title}: ${result.exceptionOrNull()?.message ?: "Package operation failed"}"
+            appendToBuildLog(TerminalLogEntry(if (result.isSuccess) TerminalLogEntry.LineKind.SUCCESS else TerminalLogEntry.LineKind.STDERR,
+                transientBanner.orEmpty()))
+            syncState(computeCompletions = false, forceCompletions = false)
+        }
+    }
+
+    override fun onCleared() {
+        languageJob?.cancel()
+        Thread({ languageService.close() }, "devbin-lsp-close").apply { isDaemon = true; start() }
+        super.onCleared()
     }
 
     fun undo() {
@@ -2179,6 +2295,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
         val sameEditorPosition = active != null && oldState.activeTabId == active.id &&
             oldState.activeCodeContent == content && oldState.activeCursorIndex == cursor
         val isJavaTab = active?.extension.equals("java", ignoreCase = true)
+        val isLanguageTab = active?.let { LanguageServer.forExtension(it.extension) != null } == true
         val isLargeBuffer = content.length > 12_000 && !computeCompletions && !forceCompletions
 
         val snapshot = if (!isJavaTab) {
@@ -2240,6 +2357,7 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             emptyList()
         }
 
+        localSnapshot = snapshot
         _uiState.value = DevBinWorkspaceUiState(
             hasActiveProject = storageModule.hasActiveProject(),
             currentProjectName = storageModule.activeProjectName,
@@ -2254,11 +2372,13 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             editorZoomPercent = zoomController.toPercentage(currentZoomScale),
             canUndo = tabManager.canUndoActive(),
             canRedo = tabManager.canRedoActive(),
-            analysisSnapshot = snapshot,
+            analysisSnapshot = withLanguageDiagnostics(snapshot, active, storageModule.activeProjectRootDir),
             scopeBreadcrumb = breadcrumb,
             completionPrefix = prefix,
             completionCandidates = candidates,
-            signatureHelp = if (sameEditorPosition && isJavaTab) oldState.signatureHelp else null,
+            signatureHelp = if (sameEditorPosition && isLanguageTab) oldState.signatureHelp else null,
+            languagePackagesInstalled = LanguageServer.entries.filter { it.installed(getApplication<Application>().filesDir) }.toSet(),
+            languagePackagesBusy = languagePackageBusy,
             directoryNodes = directNodes,
             fileSearchQuery = currentSearchQuery,
             isFileManagerOpen = isFileSheetVisible,
@@ -2301,8 +2421,10 @@ class DevBinIdeViewModel(application: Application) : AndroidViewModel(applicatio
             workspaceDirectoryNodes = workspaceDirs
         )
 
-        if (active != null && ((isJavaTab && !sameEditorPosition) || isLargeBuffer || computeCompletions || forceCompletions)) {
+        if (active != null && ((isLanguageTab && !sameEditorPosition) || isLargeBuffer || computeCompletions || forceCompletions)) {
             syncEditorTypingStateAsync(computeCompletions, forceCompletions)
+        } else {
+            scheduleLanguage(active, storageModule.activeProjectRootDir, tabManager.tabsSnapshot, false)
         }
     }
 

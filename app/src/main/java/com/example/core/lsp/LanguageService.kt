@@ -55,10 +55,10 @@ internal class LanguageService(
             val params = json("textDocument" to json("uri" to uri), "position" to position)
             val candidates = if (complete && current.supports("completionProvider")) {
                 LspEdits.completion(content, active.cursorIndex,
-                    current.rpc.request("textDocument/completion", params, 5))
+                    runCatching { current.rpc.request("textDocument/completion", params, 5) }.getOrNull())
             } else emptyList()
             val signature = if (current.supports("signatureHelpProvider")) {
-                val response = current.rpc.request("textDocument/signatureHelp", params, 3) as? JSONObject
+                val response = runCatching { current.rpc.request("textDocument/signatureHelp", params, 3) }.getOrNull() as? JSONObject
                 signature(content, active.cursorIndex, response)
             } else null
             return Result(content.substring(LspEdits.prefixStart(content, active.cursorIndex), active.cursorIndex), candidates, signature)
@@ -90,15 +90,18 @@ internal class LanguageService(
 
     private fun uri(root: File, path: String): String? = runCatching {
         val file = File(root, path).canonicalFile
-        if (!file.path.startsWith(root.path + File.separator)) null else file.toURI().toASCIIString()
+        if (!file.path.startsWith(root.path + File.separator)) null else fileUri(file)
     }.getOrNull()
+
+    private fun fileUri(file: File): String =
+        java.net.URI("file", "", file.absolutePath, null).toASCIIString()
 
     private inner class Session(val root: File, val server: LanguageServer) : AutoCloseable {
         private val documents = ConcurrentHashMap<String, Document>()
         private var version = 0
         private var capabilities = JSONObject()
         private var syncKind = 1
-        private val folder = json("uri" to root.toURI().toASCIIString(), "name" to root.name)
+        private val folder = json("uri" to fileUri(root), "name" to root.name)
         private val settings = json("java" to json("import" to json("gradle" to json("enabled" to true))))
         private val process = ToolchainProcessBuilder.create(root, server.command(files, root)).start()
         val rpc = LspRpc(process, ::notification, ::serverRequest)
@@ -188,7 +191,9 @@ internal class LanguageService(
 
         private fun notification(method: String, params: JSONObject) {
             if (method != "textDocument/publishDiagnostics") return
-            val doc = documents[params.optString("uri")] ?: return
+            val rawUri = params.optString("uri")
+            val normalized = runCatching { fileUri(File(java.net.URI(rawUri))) }.getOrDefault(rawUri)
+            val doc = documents[normalized] ?: return
             if (params.has("version") && !params.isNull("version") && params.optInt("version") != doc.version) return
             val values = params.optJSONArray("diagnostics") ?: JSONArray()
             val diagnostics = (0 until minOf(values.length(), 500)).mapNotNull { i ->

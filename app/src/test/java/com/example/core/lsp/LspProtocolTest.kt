@@ -1,0 +1,54 @@
+package com.example.core.lsp
+
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LspProtocolTest {
+    @Test fun framingUsesUtf8ByteLengthAndReadsConsecutiveMessages() {
+        val out = ByteArrayOutputStream()
+        val first = json("text" to "سلام 😀")
+        LspFraming.write(out, first)
+        LspFraming.write(out, json("id" to 2))
+        val input = ByteArrayInputStream(out.toByteArray())
+        assertEquals(first.getString("text"), LspFraming.read(input).getString("text"))
+        assertEquals(2, LspFraming.read(input).getInt("id"))
+    }
+
+    @Test fun positionsUseUtf16AndHandleCrLf() {
+        val source = "😀x\r\nسلام"
+        assertEquals(3, LspEdits.position(source, 3).getInt("character"))
+        assertEquals(1, LspEdits.position(source, 5).getInt("line"))
+        assertEquals(7, LspEdits.offset(source, json("line" to 1, "character" to 2)))
+    }
+
+    @Test fun completionAppliesAdditionalImportAndRejectsStaleRevision() {
+        val source = "class A { But }"
+        val item = json("label" to "Button", "insertText" to "Button",
+            "textEdit" to json("range" to json("start" to LspEdits.position(source, 10),
+                "end" to LspEdits.position(source, 13)), "newText" to "Button"),
+            "additionalTextEdits" to JSONArray().put(json("range" to json("start" to LspEdits.position(source, 0),
+                "end" to LspEdits.position(source, 0)), "newText" to "import android.widget.Button;\n")))
+        val candidate = LspEdits.completion(source, 13, JSONArray().put(item)).single() as LspCompletionCandidate
+        val changed = candidate.applyTo(source, 13)!!
+        assertEquals("import android.widget.Button;\nclass A { Button }", changed.text)
+        assertNull(candidate.applyTo(source + " ", 13))
+        assertNull(candidate.applyTo(source, 12))
+    }
+
+    @Test fun allSupportedExtensionsMapToLuminaServers() {
+        assertEquals(LanguageServer.JAVA, LanguageServer.forExtension("java"))
+        assertEquals(LanguageServer.XML, LanguageServer.forExtension("xml"))
+        assertEquals(LanguageServer.PYTHON, LanguageServer.forExtension("py"))
+        assertEquals(LanguageServer.TYPESCRIPT, LanguageServer.forExtension("tsx"))
+        assertEquals(LanguageServer.SHELL, LanguageServer.forExtension("sh"))
+        assertNull(LanguageServer.forExtension("txt"))
+    }
+}
