@@ -5,6 +5,7 @@ import com.example.core.lsp.LanguageServer
 import com.example.core.lsp.LanguagePanel
 import com.example.core.buildchain.TerminalLogEntry
 import com.example.core.completion.CompletionCandidate
+import com.example.core.completion.CompletionEngineMode
 import com.example.core.completion.JavaSignatureHelpEngine
 import com.example.core.dependencies.DependencyArtifactItem
 import com.example.core.dependencies.MavenRepositorySource
@@ -35,6 +36,7 @@ data class DevBinWorkspaceUiState(
     val canRedo: Boolean = false,
     val analysisSnapshot: AnalysisSnapshot = AnalysisSnapshot("", "", emptyList(), emptyList(), 1, 0, 0),
     val scopeBreadcrumb: String = "",
+    val completionEngineMode: CompletionEngineMode = CompletionEngineMode.LSP,
     val completionPrefix: String = "",
     val completionCandidates: List<CompletionCandidate> = emptyList(),
     val signatureHelp: JavaSignatureHelpEngine.Help? = null,

@@ -1,6 +1,11 @@
 package com.example.ui.modules.settings
 
 import com.example.core.lsp.LanguageServer
+import com.example.core.completion.CompletionEngineMode
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -100,7 +105,9 @@ fun DevBinSettingsScreen(
     installedPackageCount: Int = 0,
     totalPackageCount: Int = 7,
     onOpenPackageManagerSettings: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    completionEngineMode: CompletionEngineMode = CompletionEngineMode.LSP,
+    onCompletionEngineChanged: (CompletionEngineMode) -> Unit = {}
 ) {
     BackHandler(onBack = onNavigateBack)
 
@@ -129,6 +136,32 @@ fun DevBinSettingsScreen(
                     .widthIn(max = 600.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkGrayBorder, RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = DarkGraySurface)
+                ) {
+                    Column(Modifier.padding(16.dp).selectableGroup()) {
+                        Text("Suggestion engine", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, color = TextHighContrast)
+                        CompletionEngineMode.entries.forEach { mode ->
+                            Row(Modifier.fillMaxWidth().selectable(
+                                selected = completionEngineMode == mode,
+                                onClick = { onCompletionEngineChanged(mode) },
+                                role = Role.RadioButton
+                            ).padding(vertical = 8.dp).testTag("completion_engine_" + mode.name.lowercase()),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = completionEngineMode == mode, onClick = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(mode.title, color = TextHighContrast)
+                                    Text(mode.description, style = MaterialTheme.typography.bodySmall, color = TextMediumContrast)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 1. Gradle Settings Navigation Item
                 Card(
                     modifier = Modifier

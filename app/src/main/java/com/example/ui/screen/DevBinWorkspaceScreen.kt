@@ -45,6 +45,7 @@ import com.example.ui.modules.editor.LanguageActionDialog
 import com.example.ui.modules.editor.RenameSymbolDialog
 import com.example.core.lsp.LanguageAction
 import com.example.core.lsp.LanguageServer
+import com.example.core.completion.CompletionEngineMode
 import com.example.ui.modules.filemanager.BottomFileManagerSheet
 import com.example.ui.modules.layoutdesigner.XmlLayoutDesignerScreen
 import com.example.ui.modules.layoutdesigner.XmlLayoutParserSerializer
@@ -126,7 +127,9 @@ fun DevBinWorkspaceScreen(
                         onOpenJavaSettings = ideViewModel::openJavaSettingsScreen,
                         installedPackageCount = installedCount,
                         totalPackageCount = 7,
-                        onOpenPackageManagerSettings = ideViewModel::openPackageManagerSettingsScreen
+                        onOpenPackageManagerSettings = ideViewModel::openPackageManagerSettingsScreen,
+                        completionEngineMode = state.completionEngineMode,
+                        onCompletionEngineChanged = ideViewModel::setCompletionEngineMode
                     )
                 }
 
@@ -278,7 +281,7 @@ fun DevBinWorkspaceScreen(
                                         onAcceptCompletion = ideViewModel::acceptCompletionCandidate,
                                         onDismissCompletion = ideViewModel::dismissCompletion,
                                         onTriggerCompletion = ideViewModel::triggerCodeCompletion,
-                                        languageActionsEnabled = state.openTabs.firstOrNull { it.id == state.activeTabId }?.let {
+                                        languageActionsEnabled = state.completionEngineMode == CompletionEngineMode.LSP && state.openTabs.firstOrNull { it.id == state.activeTabId }?.let {
                                             LanguageServer.forExtension(it.extension) in state.languagePackagesInstalled
                                         } == true,
                                         onLanguageAction = { action ->
